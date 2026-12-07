@@ -29,7 +29,7 @@ jobs:
         run: uv sync --locked --all-groups
 
       - name: Validate deployment shell scripts
-        run: sh -n deploy/entrypoint.sh deploy/restore-check.sh
+        run: sh -n deploy/entrypoint.sh && sh -n deploy/restore-check.sh
 
       - name: Run tests
         run: PYTHONPATH=.. uv run --locked pytest
