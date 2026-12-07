@@ -23,7 +23,7 @@ consumer selects databases/policy -> backup_databases.run_configured_backups
 operator restore check -> age decrypt -> pg_restore to disposable PostgreSQL
 ```
 
-Consumers own database selection and credentials, retention bounds, schedule, restore target, and application-specific recovery checks. `application/backup_databases.py` validates deployment configuration and runs retention setup before backup commands. `adapters/backup_service.py` owns one PostgreSQL dump/encrypt/upload operation. `adapters/s3_retention.py` owns prefix parsing, retention policy, and version/Object Lock/lifecycle verification. `deploy/restore-check.sh` requires explicit disposable-target confirmation. The project does not own product schemas or application restore validation.
+Consumers own database selection and credentials, retention bounds, schedule, restore target, and application-specific recovery checks. `application/backup_databases.py` validates deployment configuration and runs retention setup before backup commands. `adapters/backup_service.py` owns one PostgreSQL dump/encrypt/upload operation. `adapters/s3_retention.py` owns prefix parsing, retention policy, and version/Object Lock/lifecycle verification. `deploy/restore-check.sh` requires explicit disposable-target confirmation and delegates to `adapters/restore_service.py`. The project does not own product schemas or application restore validation.
 
 ## User-facing vertical slices
 
@@ -45,10 +45,10 @@ Slices describe operator/consumer outcomes. CORE ends after an encrypted backup 
 
 - **Priority rank:** 2 of 2 (high).
 - **Outcome:** An operator decrypts a selected backup and restores it into a disposable PostgreSQL database for consumer-specific verification.
-- **Boundary/contract:** `deploy/restore-check.sh`.
-- **Entry point and path:** operator environment -> typed `RESTORE-TO-DISPOSABLE-DATABASE` confirmation -> `age --decrypt` -> `pg_restore --exit-on-error` -> consumer checks expected data.
-- **Guard/failure:** Script requires `BACKUP_FILE`, `AGE_IDENTITY_FILE`, and `RESTORE_CHECK_DATABASE_URL`; decryption/restore errors stop execution and the script never selects a production URL itself. Operator must supply a genuinely disposable target.
-- **Evidence:** `deploy/restore-check.sh` source and shell syntax validation; no live restore test is present in this project test suite.
+- **Boundary/contract:** `deploy/restore-check.sh` (operator interface) and `adapters/restore_service.py::restore_encrypted_backup` (restore adapter).
+- **Entry point and path:** operator environment -> typed `RESTORE-TO-DISPOSABLE-DATABASE` confirmation -> `adapters/restore_service.py::restore_encrypted_backup` -> `age --decrypt` -> private temporary workspace -> password-free `pg_restore` DSN plus mode-0600 `PGPASSFILE` -> consumer checks expected data.
+- **Guard/failure:** Script requires `BACKUP_FILE`, `AGE_IDENTITY_FILE`, and `RESTORE_CHECK_DATABASE_URL`; the adapter rejects database names without the `_restore_check` suffix, moves URL passwords into a private `PGPASSFILE`, strips credentials from the `pg_restore` argument, and removes inherited credential variables from its child environment. Operator must still create and verify a genuinely disposable target; the suffix is a guardrail, not proof.
+- **Evidence:** `tests/test_restore_service.py` verifies disposable-target rejection, password-free DSN arguments, and mode-0600 `PGPASSFILE`; live PostgreSQL/age restore remains deployment-gated.
 - **Status:** `implemented` as a script; live restore is deployment-gated.
 
 > **RELEASE CHECKPOINT — after slice 2.** Backups can be exercised through a disposable restore workflow; consumer data correctness and hosted recovery time still require a real restore drill.
@@ -61,7 +61,7 @@ database_backup/
 ├── domain/                      Backup contracts
 ├── application/                 Configured backup runner / module entry point
 ├── ports/                       Command runner boundary
-├── adapters/                    PostgreSQL dump, encryption, S3 retention
+├── adapters/                    PostgreSQL dump, encryption, S3 retention, restore adapter
 ├── infrastructure/              Infrastructure package marker
 ├── deploy/                      Container and restore-check scripts
 ├── tests/
@@ -75,7 +75,7 @@ database_backup/
 - **S3-compatible storage:** Set `BACKUP_S3_URI` to a bucket plus non-empty prefix. Configure AWS credentials/region and optional `S3_ENDPOINT_URL`. Versioning must be enabled; Object Lock defaults stricter than the selected retention are rejected. Unrelated lifecycle rules are preserved.
 - **Retention:** `BACKUP_RETENTION_DAYS` defaults to 90 and is bounded to 2–3650 days; optional `BACKUP_RETENTION_MIN_DAYS` and `BACKUP_RETENTION_MAX_DAYS` constrain consumer policy.
 - **Runtime:** `deploy/entrypoint.sh` and `deploy/Dockerfile` provide the container path. Scheduling and monitoring are deployment-owned; this code does not prove the scheduled job is running.
-- **Recovery:** Run the restore script only against an explicitly disposable database, then perform product-specific record checks. No restore RTO/capacity claim is established without a live drill.
+- **Recovery:** Run the restore script only against a newly created database ending in `_restore_check`, then perform product-specific record checks. The adapter isolates URL passwords in a private `PGPASSFILE`. The name suffix is not a substitute for operator verification. No restore RTO/capacity claim is established without a live drill.
 
 ## Study order
 
@@ -83,7 +83,7 @@ database_backup/
 2. Trace `application/backup_databases.py::run_configured_backups` through validation and retention-before-dump ordering.
 3. Trace `adapters/backup_service.py::backup_postgresql_database` from credentials to encrypted upload and temp cleanup.
 4. Read `adapters/s3_retention.py` and `tests/test_backup_contracts.py` for failure paths.
-5. Review `deploy/restore-check.sh`, then run a real disposable restore drill in the target environment.
+5. Review `deploy/restore-check.sh` and `adapters/restore_service.py`, then run a real disposable restore drill in the target environment.
 
 ## Verification checklist
 
@@ -93,7 +93,7 @@ database_backup/
 | PostgreSQL URLs are checked before external side effects | `adapters/backup_service.py::validate_postgresql_database_url`, `application/backup_databases.py::run_configured_backups` | `tests/test_backup_contracts.py::test_backup_rejects_non_postgresql_urls_before_running_commands`, `test_backup_runner_validates_every_database_url_before_retention_changes` | Locally verified |
 | Only encrypted dump content is uploaded | `adapters/backup_service.py::backup_postgresql_database` | `tests/test_backup_contracts.py::test_backup_upload_dumps_encrypts_and_uploads_ciphertext_only` | Fake command verified; live tools gated |
 | Retention changes preserve other rules and fail closed | `adapters/s3_retention.py::configure_backup_lifecycle`, `merge_lifecycle_rule` | `tests/test_backup_contracts.py::test_lifecycle_configuration_fails_closed_and_applies_scoped_rule`, `test_lifecycle_update_preserves_other_bucket_rules` | Fake AWS CLI verified; live S3 gated |
-| Backup can be restored for recovery checks | `deploy/restore-check.sh` | No live integration test; source requires explicit typed confirmation | Deployment-gated |
+| Restore credentials stay out of process arguments and only disposable-named targets are accepted | `adapters/restore_service.py::restore_encrypted_backup` | `tests/test_restore_service.py` | Locally verified; live restore deployment-gated |
 
 ## Evidence and maintenance
 
