@@ -14,6 +14,8 @@ def test_restore_uses_private_pgpassfile_and_password_free_command(monkeypatch):
     def run(args, **kwargs):
         commands.append((args, kwargs))
         if args[0] == "age":
+            assert "AWS_SECRET_ACCESS_KEY" not in kwargs["env"]
+            assert "DATABASE_BACKUP_URL_OTHER" not in kwargs["env"]
             Path(args[args.index("--output") + 1]).write_bytes(b"decrypted dump")
         else:
             assert "secret" not in args[args.index("--dbname") + 1]
@@ -25,10 +27,14 @@ def test_restore_uses_private_pgpassfile_and_password_free_command(monkeypatch):
             assert pass_file.stat().st_mode & 0o777 == 0o600
             assert "RESTORE_CHECK_DATABASE_URL" not in kwargs["env"]
             assert "PGPASSWORD" not in kwargs["env"]
+            assert "AWS_SECRET_ACCESS_KEY" not in kwargs["env"]
+            assert "DATABASE_BACKUP_URL_OTHER" not in kwargs["env"]
         return subprocess.CompletedProcess(args, 0, "", "")
 
     monkeypatch.setenv("RESTORE_CHECK_DATABASE_URL", "must-not-leak")
     monkeypatch.setenv("PGPASSWORD", "inherited-secret")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-secret")
+    monkeypatch.setenv("DATABASE_BACKUP_URL_OTHER", "postgresql://other:secret@db/other")
     restore_encrypted_backup(
         "backup.dump.age",
         "/secure/age-identity",
