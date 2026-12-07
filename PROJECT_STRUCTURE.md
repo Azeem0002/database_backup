@@ -92,9 +92,14 @@ database_backup/
 | --- | --- | --- | --- |
 | Database labels are safe and unique | `application/backup_databases.py::configured_database_names` | `tests/test_backup_contracts.py::test_database_name_list_is_validated_and_unique` | Locally verified |
 | PostgreSQL URLs are checked before external side effects | `adapters/backup_service.py::validate_postgresql_database_url`, `application/backup_databases.py::run_configured_backups` | `tests/test_backup_contracts.py::test_backup_rejects_non_postgresql_urls_before_running_commands`, `test_backup_runner_validates_every_database_url_before_retention_changes` | Locally verified |
-| Only encrypted dump content is uploaded and subprocess credentials are isolated | `adapters/backup_service.py::backup_postgresql_database`, `_command_environment` | `tests/test_backup_contracts.py::test_backup_upload_dumps_encrypts_and_uploads_ciphertext_only`, `test_backup_rejects_pgpass_line_injection_before_external_commands` | Test coverage added; CI execution pending; live tools gated |
+| Only encrypted dump content is uploaded and subprocess credentials are isolated | `adapters/backup_service.py::backup_postgresql_database`, `_command_environment` | `tests/test_backup_contracts.py::test_backup_upload_dumps_encrypts_and_uploads_ciphertext_only`, `test_backup_rejects_pgpass_line_injection_before_external_commands` | 16 tests pass in GitHub Actions; live tools gated |
 | Retention changes preserve other rules and fail closed | `adapters/s3_retention.py::configure_backup_lifecycle`, `merge_lifecycle_rule` | `tests/test_backup_contracts.py::test_lifecycle_configuration_fails_closed_and_applies_scoped_rule`, `test_lifecycle_update_preserves_other_bucket_rules` | Fake AWS CLI verified; live S3 gated |
-| Restore credentials stay out of process arguments and only disposable-named targets are accepted | `adapters/restore_service.py::restore_encrypted_backup` | `tests/test_restore_service.py` | Test coverage added; CI execution pending; live restore deployment-gated |
+| Restore credentials stay out of process arguments and only disposable-named targets are accepted | `adapters/restore_service.py::restore_encrypted_backup` | `tests/test_restore_service.py` | 16 tests pass in GitHub Actions; live restore deployment-gated |
+
+## Automated verification
+
+- `.github/workflows/quality-security.yml` installs locked dependencies, checks deployment shell syntax, runs the test suite, and audits installed dependencies on pushes, pull requests, and weekly.
+- Latest verified run: 16 tests passed; `pip-audit` reported no known vulnerabilities. These checks do not exercise live PostgreSQL, S3, age encryption, or container scheduling.
 
 ## Evidence and maintenance
 
