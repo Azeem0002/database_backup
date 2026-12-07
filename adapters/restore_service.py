@@ -67,6 +67,8 @@ def restore_encrypted_backup(
                 username,
                 password,
             ]
+            if any(any(character in field for character in "\\r\\n") for field in fields):
+                raise ValueError("PostgreSQL connection fields cannot contain line breaks")
             escaped = [
                 field.replace("\\", "\\\\").replace(":", "\\:")
                 for field in fields
@@ -89,3 +91,16 @@ def restore_encrypted_backup(
             text=True,
             env=child_env,
         )
+
+
+def main() -> None:
+    """Run the operator restore check from deployment environment variables."""
+    restore_encrypted_backup(
+        os.environ["BACKUP_FILE"],
+        os.environ["AGE_IDENTITY_FILE"],
+        os.environ["RESTORE_CHECK_DATABASE_URL"],
+    )
+
+
+if __name__ == "__main__":
+    main()
