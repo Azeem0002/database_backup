@@ -63,7 +63,7 @@ database_backup/
 ├── ports/                       Command runner boundary
 ├── adapters/                    PostgreSQL dump, encryption, S3 retention, restore adapter
 ├── infrastructure/              Infrastructure package marker
-├── deploy/                      Container and restore-check scripts
+├── deploy/                      Container, UTC scheduler, and restore-check scripts
 ├── tests/
 └── pyproject.toml + uv.lock
 ```
@@ -74,7 +74,7 @@ database_backup/
 - **Encryption:** Set `BACKUP_AGE_RECIPIENT` to the public recipient. Keep the private age identity separately/offline; it is required only for restore.
 - **S3-compatible storage:** Set `BACKUP_S3_URI` to a bucket plus non-empty prefix. Configure AWS credentials/region and optional `S3_ENDPOINT_URL`. Versioning must be enabled; Object Lock defaults stricter than the selected retention are rejected. Unrelated lifecycle rules are preserved.
 - **Retention:** `BACKUP_RETENTION_DAYS` defaults to 90 and is bounded to 2–3650 days; optional `BACKUP_RETENTION_MIN_DAYS` and `BACKUP_RETENTION_MAX_DAYS` constrain consumer policy.
-- **Runtime:** `deploy/entrypoint.sh` and `deploy/Dockerfile` provide the container path. Scheduling and monitoring are deployment-owned; this code does not prove the scheduled job is running.
+- **Runtime:** `deploy/entrypoint.sh`, `deploy/Dockerfile`, and `deploy/scheduler.py` provide the container path. The scheduler runs daily at 03:00 UTC in the unprivileged process and inherits the configured environment without writing secrets to cron files. Monitoring remains deployment-owned; this code does not prove a scheduled run has completed.
 - **Recovery:** Run the restore script only against a newly created database ending in `_restore_check`, then perform product-specific record checks. The adapter isolates URL passwords in a private `PGPASSFILE`. The name suffix is not a substitute for operator verification. No restore RTO/capacity claim is established without a live drill.
 
 ## Study order
@@ -84,6 +84,7 @@ database_backup/
 3. Trace `adapters/backup_service.py::backup_postgresql_database` from credentials to encrypted upload and temp cleanup.
 4. Read `adapters/s3_retention.py` and `tests/test_backup_contracts.py` for failure paths.
 5. Review `deploy/restore-check.sh` and `adapters/restore_service.py`, then run a real disposable restore drill in the target environment.
+6. Review `deploy/scheduler.py` and its UTC boundary tests before deploying the container.
 
 ## Verification checklist
 
