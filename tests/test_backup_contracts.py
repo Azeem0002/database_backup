@@ -88,17 +88,25 @@ def test_backup_upload_dumps_encrypts_and_uploads_ciphertext_only(monkeypatch):
         commands.append((args, kwargs))
         if args[0] == "pg_dump":
             assert "secret" not in args[-1]
+            assert "DATABASE_BACKUP_URL_OTHER" not in kwargs["env"]
+            assert "AWS_SECRET_ACCESS_KEY" not in kwargs["env"]
             pass_path = Path(kwargs["env"]["PGPASSFILE"])
             assert "PGPASSWORD" not in kwargs["env"]
             pgpass.append((pass_path.read_text(encoding="utf-8"), pass_path.stat().st_mode & 0o777))
             Path(args[args.index("--file") + 1]).write_bytes(b"database dump")
         elif args[0] == "age":
+            assert "DATABASE_BACKUP_URL_OTHER" not in kwargs["env"]
+            assert "AWS_SECRET_ACCESS_KEY" not in kwargs["env"]
             Path(args[args.index("--output") + 1]).write_bytes(b"encrypted dump")
         elif args[0] == "aws":
+            assert "DATABASE_BACKUP_URL_OTHER" not in kwargs["env"]
+            assert kwargs["env"]["AWS_SECRET_ACCESS_KEY"] == "test-aws-secret"
             assert Path(args[-3]).read_bytes() == b"encrypted dump"
         return subprocess.CompletedProcess(args, 0, "", "")
 
     monkeypatch.setenv("PGPASSWORD", "inherited-secret")
+    monkeypatch.setenv("DATABASE_BACKUP_URL_OTHER", "postgresql://other:secret@db/other")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-aws-secret")
     key = backup_postgresql_database(
         "registry", "postgresql://backup:secret@db.example.test:5432/registry?sslmode=require", "s3://bucket/app", "age1recipient",
         endpoint_url="https://s3.example.test",
