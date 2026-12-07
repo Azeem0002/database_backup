@@ -12,7 +12,8 @@ htmlcov/
 !.env.example
 *.pem
 *.key
-age-identity*\n*.agekey
+age-identity*
+*.agekey
 
 # Generated backup and restore artifacts
 *.dump
