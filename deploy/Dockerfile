@@ -2,11 +2,7 @@ ARG POSTGRES_CLIENT_VERSION=17
 FROM postgres:${POSTGRES_CLIENT_VERSION}-alpine
 
 USER root
-RUN apk add --no-cache age aws-cli dcron python3 \
-    && mkdir -p /etc/crontabs \
-    && touch /etc/crontabs/postgres \
-    && chown postgres:postgres /etc/crontabs/postgres \
-    && chmod 0600 /etc/crontabs/postgres
+RUN apk add --no-cache age aws-cli python3
 
 COPY usosa/database_backup /opt/database_backup
 COPY usosa/database_backup/deploy/entrypoint.sh /usr/local/bin/database-backup-entrypoint
