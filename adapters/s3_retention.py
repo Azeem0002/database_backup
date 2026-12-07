@@ -65,7 +65,22 @@ import re  # Validates lifecycle rule ID characters; used by lifecycle_rule() fo
 import subprocess  # Runs aws s3api commands; the injected `run` Callable substitutes for subprocess.run in tests.
 from ..ports.command_runner import CommandRunner
 from urllib.parse import urlsplit
-from typing import cast  # Type of the injectable `run` parameter (CommandRunner substitute) in configure_backup_lifecycle().
+from typing import cast  # Type of the injectable `run` parameter (CommandRunner substitute) in configure_backup_lifecycle()
+
+
+def _aws_command_environment() -> dict[str, str]:
+    """Pass AWS CLI only shared runtime settings and AWS-specific credentials."""
+    shared_names = {
+        "PATH", "HOME", "LANG", "LC_ALL", "TMPDIR",
+        "SSL_CERT_FILE", "SSL_CERT_DIR",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+        "http_proxy", "https_proxy", "no_proxy",
+    }
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key in shared_names or key.startswith("AWS_")
+    }
 
 
 class BackupConfigurationError(RuntimeError):
@@ -185,6 +200,7 @@ def configure_backup_lifecycle(
             check=check,
             capture_output=True,
             text=True,
+            env=_aws_command_environment(),
         )
 
     # Prove versioning is enabled before touching retention — fail closed otherwise.
@@ -247,6 +263,7 @@ def configure_backup_lifecycle(
             check=True,
             capture_output=True,
             text=True,
+            env=_aws_command_environment(),
         )
         # Read back the applied configuration to verify the rule actually landed.
         verified = json.loads(aws("get-bucket-lifecycle-configuration").stdout or "{}")
