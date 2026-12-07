@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import json
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from database_backup.application import backup_databases
+from database_backup.application.backup_databases import configured_database_names
+from database_backup.adapters.backup_service import backup_postgresql_database
+from database_backup.adapters.s3_retention import (
+    BackupConfigurationError,
+    configure_backup_lifecycle,
+    configured_retention_days,
+    lifecycle_rule,
+    merge_lifecycle_rule,
+    parse_s3_prefix,
+)
+
+
+def test_s3_prefix_and_versioned_retention_rule():
+    assert parse_s3_prefix("s3://private-bucket/app/data/") == ("private-bucket", "app/data/")
+    assert lifecycle_rule("app/data/", 90, "test") == {
+        "ID": "test", "Status": "Enabled", "Filter": {"Prefix": "app/data/"},
+        "Expiration": {"Days": 89}, "NoncurrentVersionExpiration": {"NoncurrentDays": 1},
+    }
+    with pytest.raises(ValueError):
+        parse_s3_prefix("s3://private-bucket")
+
+
+def test_lifecycle_update_preserves_other_bucket_rules():
+    old = {"Rules": [{"ID": "keep", "Status": "Enabled"}, {"ID": "replace", "Status": "Disabled"}]}
+    rule = {"ID": "replace", "Status": "Enabled"}
+    assert merge_lifecycle_rule(old, rule) == {"Rules": [{"ID": "keep", "Status": "Enabled"}, rule]}
+
+
+def test_lifecycle_configuration_fails_closed_and_applies_scoped_rule():
+    lifecycle = {"Rules": [{"ID": "unrelated", "Status": "Enabled"}]}
+
+    def run(args, **kwargs):
+        if "get-bucket-versioning" in args:
+            return subprocess.CompletedProcess(args, 0, '{"Status":"Enabled"}', "")
+        if "get-object-lock-configuration" in args:
+            return subprocess.CompletedProcess(args, 0, "{}", "")
+        if "get-bucket-lifecycle-configuration" in args:
+            return subprocess.CompletedProcess(args, 0, json.dumps(lifecycle), "")
+        if "put-bucket-lifecycle-configuration" in args:
+            lifecycle.update(json.loads(args[args.index("--lifecycle-configuration") + 1]))
+            return subprocess.CompletedProcess(args, 0, "", "")
+        raise AssertionError(args)
+
+    configure_backup_lifecycle("s3://bucket/product/backups", 90, run=run)
+    assert any(rule["ID"] == "unrelated" for rule in lifecycle["Rules"])
+    assert any(rule["ID"] == "database-backup-retention" for rule in lifecycle["Rules"])
+
+    def versioning_disabled(args, **kwargs):
+        if "get-bucket-versioning" in args:
+            return subprocess.CompletedProcess(args, 0, '{"Status":"Suspended"}', "")
+        raise AssertionError(args)
+
+    with pytest.raises(BackupConfigurationError, match="versioning must be enabled"):
+        configure_backup_lifecycle("s3://bucket/product/backups", 90, run=versioning_disabled)
+
+    put_calls = []
+
+    def unreadable_lifecycle(args, **kwargs):
+        if "get-bucket-versioning" in args:
+            return subprocess.CompletedProcess(args, 0, '{"Status":"Enabled"}', "")
+        if "get-object-lock-configuration" in args:
+            return subprocess.CompletedProcess(args, 1, "", "NoSuchObjectLockConfiguration")
+        if "get-bucket-lifecycle-configuration" in args:
+            return subprocess.CompletedProcess(args, 1, "", "AccessDenied")
+        put_calls.append(args)
+        raise AssertionError("Must not overwrite unreadable lifecycle state")
+
+    with pytest.raises(BackupConfigurationError, match="Unable to read bucket lifecycle"):
+        configure_backup_lifecycle("s3://bucket/product/backups", 90, run=unreadable_lifecycle)
+    assert put_calls == []
+
+
+def test_backup_upload_dumps_encrypts_and_uploads_ciphertext_only(monkeypatch):
+    commands = []
+    pgpass = []
+
+    def run(args, **kwargs):
+        commands.append((args, kwargs))
+        if args[0] == "pg_dump":
+            assert "secret" not in args[-1]
+            pass_path = Path(kwargs["env"]["PGPASSFILE"])
+            assert "PGPASSWORD" not in kwargs["env"]
+            pgpass.append((pass_path.read_text(encoding="utf-8"), pass_path.stat().st_mode & 0o777))
+            Path(args[args.index("--file") + 1]).write_bytes(b"database dump")
+        elif args[0] == "age":
+            Path(args[args.index("--output") + 1]).write_bytes(b"encrypted dump")
+        elif args[0] == "aws":
+            assert Path(args[-3]).read_bytes() == b"encrypted dump"
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setenv("PGPASSWORD", "inherited-secret")
+    key = backup_postgresql_database(
+        "registry", "postgresql://backup:secret@db.example.test:5432/registry?sslmode=require", "s3://bucket/app", "age1recipient",
+        endpoint_url="https://s3.example.test",
+        now=datetime(2026, 1, 2, tzinfo=timezone.utc), run=run,
+    )
+    assert key.startswith("s3://bucket/app/registry-20260102T000000000000Z-")
+    assert [command[0][0] for command in commands] == ["pg_dump", "age", "aws"]
+    assert commands[-1][0][1:3] == ["--endpoint-url", "https://s3.example.test"]
+    assert pgpass[0][0] == "db.example.test:5432:registry:backup:secret\n"
+    assert pgpass[0][1] == 0o600
+
+
+def test_database_name_list_is_validated_and_unique():
+    assert configured_database_names("registry, secure-login") == ["registry", "secure-login"]
+    with pytest.raises(ValueError):
+        configured_database_names("registry,registry")
+    with pytest.raises(ValueError):
+        configured_database_names("../outside")
+
+
+def test_consumer_can_bound_retention_without_changing_shared_default(monkeypatch):
+    monkeypatch.setenv("BACKUP_RETENTION_MIN_DAYS", "30")
+    monkeypatch.setenv("BACKUP_RETENTION_MAX_DAYS", "90")
+    assert configured_retention_days("90") == 90
+    with pytest.raises(ValueError, match="between 30 and 90"):
+        configured_retention_days("29")
+
+
+def test_backup_rejects_non_postgresql_urls_before_running_commands():
+    """Only direct PostgreSQL URLs may reach pg_dump."""
+    commands = []
+    for url in (
+        "sqlite:///tmp/registry.db",
+        "postgresql://backup@db/registry?password=secret",
+        "postgresql://backup@db/registry#secret",
+    ):
+        with pytest.raises(ValueError, match="PostgreSQL URL"):
+            backup_postgresql_database(
+                "registry", url, "s3://bucket/backups", "age1recipient",
+                run=lambda args, **kwargs: commands.append(args),
+            )
+    assert commands == []
+
+
+def test_backup_runner_validates_every_database_url_before_retention_changes(monkeypatch):
+    """Bad deployment URLs fail before lifecycle commands or any database dump."""
+    monkeypatch.setenv("BACKUP_S3_URI", "s3://bucket/backups")
+    monkeypatch.setenv("BACKUP_AGE_RECIPIENT", "age1recipient")
+    monkeypatch.setenv("BACKUP_DATABASE_NAMES", "first,second")
+    monkeypatch.setenv("DATABASE_BACKUP_URL_FIRST", "postgresql://backup@db/first")
+    monkeypatch.setenv("DATABASE_BACKUP_URL_SECOND", "sqlite:///tmp/second.db")
+    lifecycle_calls = []
+    monkeypatch.setattr(backup_databases, "configure_backup_lifecycle", lambda *args, **kwargs: lifecycle_calls.append(args))
+
+    with pytest.raises(ValueError, match="DATABASE_BACKUP_URL_SECOND"):
+        backup_databases.run_configured_backups()
+    assert lifecycle_calls == []
+
+
+def test_s3_prefix_rejects_query_credentials_and_malformed_bucket_target():
+    """Retention and upload reject ambiguous object-store URIs."""
+    for uri in (
+        "s3://user@bucket/backups", "s3://bucket:9000/backups",
+        "s3://bucket/backups?version=1", "s3://bucket/backups#fragment",
+    ):
+        with pytest.raises(ValueError):
+            parse_s3_prefix(uri)
+
+
+def test_lifecycle_rejects_malformed_object_lock_json_shape():
+    """Unverifiable Object Lock responses fail closed with a domain error."""
+    def malformed_lock(args, **kwargs):
+        if "get-bucket-versioning" in args:
+            return subprocess.CompletedProcess(args, 0, '{"Status":"Enabled"}', "")
+        if "get-object-lock-configuration" in args:
+            return subprocess.CompletedProcess(args, 0, '["unexpected"]', "")
+        raise AssertionError(args)
+
+    with pytest.raises(BackupConfigurationError, match="Object Lock configuration"):
+        configure_backup_lifecycle("s3://bucket/backups", 90, run=malformed_lock)

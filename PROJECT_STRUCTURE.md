@@ -1,51 +1,103 @@
-# EduReg Standalone Database Backup Structure
+# Database Backup — Project Structure and Vertical Slices
 
-## Purpose
+## Product and scope
 
-Reusable, standalone PostgreSQL backup and S3 retention functions copied from
-`project_rm/database_backup_25`. This package exposes single-database backup
-and prefix-scoped lifecycle operations. Database selection and scheduling
-remain with each consumer.
+- **Product outcome:** Create encrypted PostgreSQL database backups in S3-compatible storage and configure version-aware retention; provide an operator restore-check script for disposable databases.
+- **Primary users/consumers:** Product deployments that supply databases, credentials, retention policy, and schedule; operators performing recovery drills.
+- **Current boundaries:** Python package functions, configured backup CLI/container entry point, and `deploy/restore-check.sh`.
+- **Persistence and state:** PostgreSQL is read by `pg_dump`; encrypted backup artifacts and S3 lifecycle configuration are stored in S3-compatible object storage. Temporary plaintext is held in a private temporary directory and removed after the run.
+- **Status and evidence:** Dump/encrypt/upload and lifecycle behavior have focused fake-command tests. Live PostgreSQL, age, AWS/S3, container scheduling, and restore integration require deployment verification.
 
-## Architecture
+## Architecture and ownership
+
+The package follows the project capability layout: `domain/` owns domain contracts, `application/` owns use cases, `ports/` defines external boundaries, and `adapters/` implements provider, persistence, and runtime integrations. The package root is intentionally minimal; supported operations live in their domain, application, port, and adapter modules.
+
 
 ```text
-consumer
-  -> usosa.db_backup.backup_postgresql_database
-     -> infrastructure/backup_service.py
-        -> validate PostgreSQL URL
-        -> pg_dump -> age encryption -> S3-compatible upload
-
-consumer
-  -> usosa.db_backup.configure_backup_lifecycle
-     -> infrastructure/s3_retention.py
-        -> validate prefix and retention policy
-        -> check versioning and Object Lock
-        -> merge lifecycle rule -> read back and verify
+consumer selects databases/policy -> backup_databases.run_configured_backups
+    -> validate every URL/configuration
+    -> verify and apply prefix-scoped S3 retention
+    -> backup_service.backup_postgresql_database
+         ├-> pg_dump -> age encryption -> AWS CLI upload of ciphertext
+         └-> private temporary workspace cleanup
+operator restore check -> age decrypt -> pg_restore to disposable PostgreSQL
 ```
 
-## Layers
+Consumers own database selection and credentials, retention bounds, schedule, restore target, and application-specific recovery checks. `application/backup_databases.py` validates deployment configuration and runs retention setup before backup commands. `adapters/backup_service.py` owns one PostgreSQL dump/encrypt/upload operation. `adapters/s3_retention.py` owns prefix parsing, retention policy, and version/Object Lock/lifecycle verification. `deploy/restore-check.sh` requires explicit disposable-target confirmation. The project does not own product schemas or application restore validation.
 
-- `__init__.py`: standalone public function exports.
-- `infrastructure/backup_service.py`: PostgreSQL dump, local temporary files,
-  age encryption, and encrypted upload.
-- `infrastructure/s3_retention.py`: S3 lifecycle policy checks and AWS CLI
-  calls.
+## User-facing vertical slices
 
-The source's `backup_databases.py` runner and source CLI `main()` are shared
-configuration/scheduling boundaries, so they are not included in this
-standalone function port. `validate_postgresql_database_url`,
-`BackupConfigurationError`, and `_aws_s3api_args` are included as direct
-dependencies of the selected standalone functions.
+Slices describe operator/consumer outcomes. CORE ends after an encrypted backup can be produced. RELEASE includes a restore check, because a backup is operationally useful only when recovery can be exercised. Actual live restore remains deployment-gated.
 
-## Standalone functions ported
+### 1. Produce encrypted database backups
 
-- `backup_postgresql_database`
-- `parse_s3_prefix`
-- `lifecycle_rule`
-- `configured_retention_days`
-- `merge_lifecycle_rule`
-- `configure_backup_lifecycle`
+- **Priority rank:** 1 of 2 (high).
+- **Outcome:** A configured run uploads encrypted dumps for the selected PostgreSQL databases under a non-root S3 prefix.
+- **Boundary/contract:** `application/backup_databases.py::run_configured_backups` and `adapters/backup_service.py::backup_postgresql_database`.
+- **Entry point and path:** deployment environment -> `application/backup_databases.py::run_configured_backups` -> validate names/URLs/retention -> `adapters/s3_retention.py::configure_backup_lifecycle` -> `adapters/backup_service.py::backup_postgresql_database` -> `pg_dump` -> `age` -> AWS CLI upload -> list of uploaded keys.
+- **Guard/failure:** Every configured database URL is validated as a direct PostgreSQL URL before lifecycle changes or dumps. Retention verification precedes all dump operations. Only encrypted output is uploaded; child process failures stop the run and temporary plaintext is removed.
+- **Evidence:** `tests/test_backup_contracts.py::test_backup_upload_dumps_encrypts_and_uploads_ciphertext_only`, `test_backup_runner_validates_every_database_url_before_retention_changes`, and `test_lifecycle_configuration_fails_closed_and_applies_scoped_rule`.
+- **Status:** `implemented`; live tools, object store, and database are environment-gated.
 
-The source-marked function signatures and bodies are preserved. Imports and
-module locations follow EduReg's package structure.
+> **CORE CHECKPOINT — after slice 1.** A selected database can be dumped, encrypted, uploaded, and governed by verified prefix retention.
+
+### 2. Restore a backup for recovery verification
+
+- **Priority rank:** 2 of 2 (high).
+- **Outcome:** An operator decrypts a selected backup and restores it into a disposable PostgreSQL database for consumer-specific verification.
+- **Boundary/contract:** `deploy/restore-check.sh`.
+- **Entry point and path:** operator environment -> typed `RESTORE-TO-DISPOSABLE-DATABASE` confirmation -> `age --decrypt` -> `pg_restore --exit-on-error` -> consumer checks expected data.
+- **Guard/failure:** Script requires `BACKUP_FILE`, `AGE_IDENTITY_FILE`, and `RESTORE_CHECK_DATABASE_URL`; decryption/restore errors stop execution and the script never selects a production URL itself. Operator must supply a genuinely disposable target.
+- **Evidence:** `deploy/restore-check.sh` source and shell syntax validation; no live restore test is present in this project test suite.
+- **Status:** `implemented` as a script; live restore is deployment-gated.
+
+> **RELEASE CHECKPOINT — after slice 2.** Backups can be exercised through a disposable restore workflow; consumer data correctness and hosted recovery time still require a real restore drill.
+
+## Project tree
+
+```text
+database_backup/
+├── __init__.py                 Minimal package marker
+├── domain/                      Backup contracts
+├── application/                 Configured backup runner / module entry point
+├── ports/                       Command runner boundary
+├── adapters/                    PostgreSQL dump, encryption, S3 retention
+├── infrastructure/              Infrastructure package marker
+├── deploy/                      Container and restore-check scripts
+├── tests/
+└── pyproject.toml + uv.lock
+```
+
+## Integrations and operations
+
+- **PostgreSQL:** Configure `BACKUP_DATABASE_NAMES` and one `DATABASE_BACKUP_URL_<LABEL>` for each safe label. URLs must be direct `postgres://` or `postgresql://` URLs with host and database path. Use a least-privilege backup identity.
+- **Encryption:** Set `BACKUP_AGE_RECIPIENT` to the public recipient. Keep the private age identity separately/offline; it is required only for restore.
+- **S3-compatible storage:** Set `BACKUP_S3_URI` to a bucket plus non-empty prefix. Configure AWS credentials/region and optional `S3_ENDPOINT_URL`. Versioning must be enabled; Object Lock defaults stricter than the selected retention are rejected. Unrelated lifecycle rules are preserved.
+- **Retention:** `BACKUP_RETENTION_DAYS` defaults to 90 and is bounded to 2–3650 days; optional `BACKUP_RETENTION_MIN_DAYS` and `BACKUP_RETENTION_MAX_DAYS` constrain consumer policy.
+- **Runtime:** `deploy/entrypoint.sh` and `deploy/Dockerfile` provide the container path. Scheduling and monitoring are deployment-owned; this code does not prove the scheduled job is running.
+- **Recovery:** Run the restore script only against an explicitly disposable database, then perform product-specific record checks. No restore RTO/capacity claim is established without a live drill.
+
+## Study order
+
+1. `README.md` and public exports in `__init__.py`.
+2. Trace `application/backup_databases.py::run_configured_backups` through validation and retention-before-dump ordering.
+3. Trace `adapters/backup_service.py::backup_postgresql_database` from credentials to encrypted upload and temp cleanup.
+4. Read `adapters/s3_retention.py` and `tests/test_backup_contracts.py` for failure paths.
+5. Review `deploy/restore-check.sh`, then run a real disposable restore drill in the target environment.
+
+## Verification checklist
+
+| Claim | Owning code symbol or config | Evidence/test | State or gap |
+| --- | --- | --- | --- |
+| Database labels are safe and unique | `application/backup_databases.py::configured_database_names` | `tests/test_backup_contracts.py::test_database_name_list_is_validated_and_unique` | Locally verified |
+| PostgreSQL URLs are checked before external side effects | `adapters/backup_service.py::validate_postgresql_database_url`, `application/backup_databases.py::run_configured_backups` | `tests/test_backup_contracts.py::test_backup_rejects_non_postgresql_urls_before_running_commands`, `test_backup_runner_validates_every_database_url_before_retention_changes` | Locally verified |
+| Only encrypted dump content is uploaded | `adapters/backup_service.py::backup_postgresql_database` | `tests/test_backup_contracts.py::test_backup_upload_dumps_encrypts_and_uploads_ciphertext_only` | Fake command verified; live tools gated |
+| Retention changes preserve other rules and fail closed | `adapters/s3_retention.py::configure_backup_lifecycle`, `merge_lifecycle_rule` | `tests/test_backup_contracts.py::test_lifecycle_configuration_fails_closed_and_applies_scoped_rule`, `test_lifecycle_update_preserves_other_bucket_rules` | Fake AWS CLI verified; live S3 gated |
+| Backup can be restored for recovery checks | `deploy/restore-check.sh` | No live integration test; source requires explicit typed confirmation | Deployment-gated |
+
+## Evidence and maintenance
+
+- Keep deployment environment names aligned with `application/backup_databases.py`, `adapters/s3_retention.py`, and `README.md`.
+- Update focused tests and this map when URL formats, encryption, upload, lifecycle, or recovery behavior changes.
+- Distinguish fake-command coverage from live provider/database/object-store evidence.
+- Never describe a successful upload as a verified recovery until the encrypted artifact has been restored and checked.

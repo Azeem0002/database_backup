@@ -1,0 +1,10 @@
+ARG POSTGRES_CLIENT_VERSION=17
+FROM postgres:${POSTGRES_CLIENT_VERSION}-alpine
+USER root
+RUN apk add --no-cache age aws-cli dcron python3
+COPY usosa/database_backup /opt/database_backup
+COPY usosa/database_backup/deploy/entrypoint.sh /usr/local/bin/database-backup-entrypoint
+COPY usosa/database_backup/deploy/restore-check.sh /usr/local/bin/database-restore-check
+ENV PYTHONPATH=/opt
+RUN chmod 0755 /usr/local/bin/database-backup-entrypoint /usr/local/bin/database-restore-check
+CMD ["/usr/local/bin/database-backup-entrypoint"]
