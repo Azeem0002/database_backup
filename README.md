@@ -58,7 +58,7 @@ The deployment container runs the scheduler and backup commands as the
 unprivileged `postgres` account. Local secrets, encryption identity files,
 generated dumps, and backup artifacts are excluded by `.gitignore`. Never
 commit real credentials, private age identities, database dumps, or customer
-data. Use least-privilege database and object-store identities.
+data. Use least-privilege database and object-store identities. External commands receive allowlisted environments: `pg_dump` receives PostgreSQL settings but no AWS or other database URL credentials, `age` receives neither database nor AWS credentials, and `aws` receives AWS settings but no database URL credentials.
 
 GitHub Actions runs the test suite and audits installed Python dependencies
 on pushes, pull requests, and a weekly schedule. These automated checks do
