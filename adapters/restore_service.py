@@ -40,20 +40,10 @@ def restore_encrypted_backup(
 
     with tempfile.TemporaryDirectory(prefix="database-restore-check-") as temp_dir:
         os.chmod(temp_dir, 0o700)
-        dump = Path(temp_dir) / "restore.dump"
-        run(
-            ["age", "--decrypt", "--identity", age_identity_file, "--output", str(dump), backup_file],
-            check=True,
-            capture_output=True,
-            text=True,
-            env=child_env,
-        )
 
         if parsed.password is not None:
             username = unquote(parsed.username or "")
             password = unquote(parsed.password)
-            if any(character in password for character in "\r\n"):
-                raise ValueError("PostgreSQL password cannot contain a line break")
             host_port = parsed.netloc.rsplit("@", 1)[-1]
             safe_netloc = f"{quote(username, safe='')}@{host_port}"
             restore_dsn = urlunsplit(
@@ -67,7 +57,7 @@ def restore_encrypted_backup(
                 username,
                 password,
             ]
-            if any(any(character in field for character in "\\r\\n") for field in fields):
+            if any(any(character in field for character in "\r\n") for field in fields):
                 raise ValueError("PostgreSQL connection fields cannot contain line breaks")
             escaped = [
                 field.replace("\\", "\\\\").replace(":", "\\:")
@@ -77,6 +67,14 @@ def restore_encrypted_backup(
             os.chmod(pass_file, 0o600)
             child_env["PGPASSFILE"] = str(pass_file)
 
+        dump = Path(temp_dir) / "restore.dump"
+        run(
+            ["age", "--decrypt", "--identity", age_identity_file, "--output", str(dump), backup_file],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=child_env,
+        )
         run(
             [
                 "pg_restore",
