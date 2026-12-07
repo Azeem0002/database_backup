@@ -179,3 +179,16 @@ def test_lifecycle_rejects_malformed_object_lock_json_shape():
 
     with pytest.raises(BackupConfigurationError, match="Object Lock configuration"):
         configure_backup_lifecycle("s3://bucket/backups", 90, run=malformed_lock)
+
+
+def test_backup_rejects_pgpass_line_injection_before_external_commands():
+    commands = []
+    with pytest.raises(ValueError, match="connection fields cannot contain line breaks"):
+        backup_postgresql_database(
+            "registry",
+            "postgresql://backup%0Ainjected:secret@db.example.test:5432/registry",
+            "s3://bucket/backups",
+            "age1recipient",
+            run=lambda args, **kwargs: commands.append(args),
+        )
+    assert commands == []
