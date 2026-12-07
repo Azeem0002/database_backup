@@ -13,7 +13,8 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote, unquote, urlunsplit
 
-from .backup_service import CommandRunner, validate_postgresql_database_url
+from ..ports.command_runner import CommandRunner
+from .backup_service import validate_postgresql_database_url
 
 
 def restore_encrypted_backup(
