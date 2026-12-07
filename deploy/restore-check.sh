@@ -15,4 +15,6 @@ read -r confirmation
 
 # The application adapter decrypts the backup and uses a private PGPASSFILE.
 # It rejects database names without the explicit disposable-target suffix.
-exec python3 -m database_backup.adapters.restore_service
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+PROJECT_PARENT="$(dirname "$(dirname "$SCRIPT_DIR")")"
+PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$PROJECT_PARENT" exec python3 -m database_backup.adapters.restore_service
