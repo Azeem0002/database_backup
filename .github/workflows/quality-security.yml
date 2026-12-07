@@ -29,7 +29,7 @@ jobs:
         run: uv sync --locked --all-groups
 
       - name: Run tests
-        run: uv run --locked pytest
+        run: PYTHONPATH=.. uv run --locked pytest
 
       - name: Audit installed dependencies
         run: uv run --locked --with pip-audit pip-audit
