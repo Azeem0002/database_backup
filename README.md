@@ -54,8 +54,10 @@ must create and verify the target themselves.
 
 ## Runtime and security
 
-The deployment container runs the scheduler and backup commands as the
-unprivileged `postgres` account. Local secrets, encryption identity files,
+The deployment container runs `deploy/scheduler.py` and backup commands as the
+unprivileged `postgres` account. The scheduler runs daily at 03:00 UTC in the
+same process environment, avoiding cron's reduced environment and the need to
+write database or AWS credentials into a crontab. Local secrets, encryption identity files,
 generated dumps, and backup artifacts are excluded by `.gitignore`. Never
 commit real credentials, private age identities, database dumps, or customer
 data. Use least-privilege database and object-store identities. External commands receive allowlisted environments: `pg_dump` receives PostgreSQL settings but no AWS or other database URL credentials, `age` receives neither database nor AWS credentials, and `aws` receives AWS settings but no database URL credentials.
