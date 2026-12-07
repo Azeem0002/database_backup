@@ -1,4 +1,23 @@
+# Python artifacts
 __pycache__/
 *.py[cod]
 .venv/
 .pytest_cache/
+.coverage
+htmlcov/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*identity*
+
+# Generated backup and restore artifacts
+*.dump
+*.dump.age
+*.sql
+*.sql.gz
+backups/
+logs/
