@@ -36,10 +36,14 @@ def test_lifecycle_update_preserves_other_bucket_rules():
     assert merge_lifecycle_rule(old, rule) == {"Rules": [{"ID": "keep", "Status": "Enabled"}, rule]}
 
 
-def test_lifecycle_configuration_fails_closed_and_applies_scoped_rule():
+def test_lifecycle_configuration_fails_closed_and_applies_scoped_rule(monkeypatch):
+    monkeypatch.setenv("DATABASE_BACKUP_URL_SECRET", "postgresql://private:secret@db/registry")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-only-secret")
     lifecycle = {"Rules": [{"ID": "unrelated", "Status": "Enabled"}]}
 
     def run(args, **kwargs):
+        assert "DATABASE_BACKUP_URL_SECRET" not in kwargs["env"]
+        assert kwargs["env"]["AWS_SECRET_ACCESS_KEY"] == "aws-only-secret"
         if "get-bucket-versioning" in args:
             return subprocess.CompletedProcess(args, 0, '{"Status":"Enabled"}', "")
         if "get-object-lock-configuration" in args:
