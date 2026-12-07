@@ -52,3 +52,15 @@ def test_restore_rejects_non_disposable_database_before_commands():
             run=lambda args, **kwargs: commands.append(args),
         )
     assert commands == []
+
+
+def test_restore_rejects_pgpass_line_injection_before_external_commands():
+    commands = []
+    with pytest.raises(ValueError, match="connection fields cannot contain line breaks"):
+        restore_encrypted_backup(
+            "backup.dump.age",
+            "/secure/age-identity",
+            "postgresql://backup%0Ainjected:secret@db.example.test:5432/registry_restore_check",
+            run=lambda args, **kwargs: commands.append(args),
+        )
+    assert commands == []
