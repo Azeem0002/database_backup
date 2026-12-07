@@ -123,21 +123,22 @@ def backup_postgresql_database(
         dump = Path(temp_dir) / "database.dump"
         encrypted = Path(temp_dir) / "database.dump.age"
         child_env = os.environ.copy()
+        # Do not let an unrelated inherited password override URL authentication.
+        child_env.pop("PGPASSWORD", None)
         dsn = database_url
         if parsed.password is not None:
             # Extract and unquote credentials; embed them in a PGPASSFILE so
             # the password never appears on the pg_dump command line.
             username = unquote(parsed.username or "")
             password = unquote(parsed.password)
-            # Reject line breaks in passwords to prevent PGPASSFILE injection.
-            if any(character in password for character in "\r\n"):
-                raise ValueError("PostgreSQL password cannot contain a line break")
             host_port = parsed.netloc.rsplit("@", 1)[-1]
             safe_netloc = f"{quote(username, safe='')}@{host_port}"
             # Rebuild the DSN without the embedded password; PGPASSFILE supplies it.
             dsn = urlunsplit((parsed.scheme, safe_netloc, parsed.path, parsed.query, parsed.fragment))
             pass_file = Path(temp_dir) / "pgpass"
             fields = [parsed.hostname or "", str(parsed.port or 5432), unquote(parsed.path.lstrip("/")), username, password]
+            if any(any(character in field for character in "\r\n") for field in fields):
+                raise ValueError("PostgreSQL connection fields cannot contain line breaks")
             escaped = [field.replace("\\", "\\\\").replace(":", "\\:") for field in fields]
             pass_file.write_text(":".join(escaped) + "\n", encoding="utf-8")
             os.chmod(pass_file, 0o600)
