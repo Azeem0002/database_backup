@@ -17,6 +17,23 @@ from ..ports.command_runner import CommandRunner
 from .backup_service import validate_postgresql_database_url
 
 
+def _restore_command_environment(*, postgres: bool = False) -> dict[str, str]:
+    """Keep restore subprocesses isolated from unrelated application secrets."""
+    shared_names = {
+        "PATH", "HOME", "LANG", "LC_ALL", "TMPDIR",
+        "SSL_CERT_FILE", "SSL_CERT_DIR",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+        "http_proxy", "https_proxy", "no_proxy",
+    }
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key in shared_names or (postgres and key.startswith("PG"))
+    }
+    environment.pop("PGPASSWORD", None)
+    return environment
+
+
 def restore_encrypted_backup(
     backup_file: str,
     age_identity_file: str,
@@ -33,10 +50,8 @@ def restore_encrypted_backup(
             "use a newly created disposable database"
         )
 
-    child_env = os.environ.copy()
-    # Never allow inherited libpq credentials to override the explicit URL.
-    child_env.pop("PGPASSWORD", None)
-    child_env.pop("RESTORE_CHECK_DATABASE_URL", None)
+    child_env = _restore_command_environment(postgres=True)
+    age_env = _restore_command_environment()
     restore_dsn = database_url
 
     with tempfile.TemporaryDirectory(prefix="database-restore-check-") as temp_dir:
@@ -74,7 +89,7 @@ def restore_encrypted_backup(
             check=True,
             capture_output=True,
             text=True,
-            env=child_env,
+            env=age_env,
         )
         run(
             [
