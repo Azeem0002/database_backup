@@ -38,10 +38,42 @@ The runner validates every configured database URL before changing lifecycle
 configuration, then verifies retention at startup and before every scheduled backup.
 It exits on missing versioning, unsafe Object Lock defaults, lifecycle read or
 write errors, or failed verification. Unrelated lifecycle rules are preserved.
-Use `deploy/restore-check.sh` to restore a selected backup only into an
-explicitly disposable PostgreSQL database after typed confirmation.
 
+## Restore verification
+
+Use `deploy/restore-check.sh` only with a newly created disposable PostgreSQL
+database whose name ends in `_restore_check` (for example,
+`registry_restore_check`). The script requires typed confirmation before
+calling the restore adapter. The adapter decrypts into a private temporary
+directory, creates a mode-0600 `PGPASSFILE` when URL credentials are supplied,
+removes the password from the `pg_restore` command URL, and removes inherited
+`PGPASSWORD` and `RESTORE_CHECK_DATABASE_URL` from the child process
+environment. It rejects target database names without the required suffix.
+The suffix is a guardrail, not proof that a database is disposable: operators
+must create and verify the target themselves.
+
+## Runtime and security
+
+The deployment container runs the scheduler and backup commands as the
+unprivileged `postgres` account. Local secrets, encryption identity files,
+generated dumps, and backup artifacts are excluded by `.gitignore`. Never
+commit real credentials, private age identities, database dumps, or customer
+data. Use least-privilege database and object-store identities.
+
+GitHub Actions runs the test suite and audits installed Python dependencies
+on pushes, pull requests, and a weekly schedule. These automated checks do
+not replace live PostgreSQL, age, S3, container, or restore-drill verification.
 
 ## Install and run in the reusable workspace
 
-From the workspace root, install with `uv sync --project database_backup`. After all database, age, S3, and AWS variables above are configured, run one configured backup pass with `PYTHONPATH=. uv run --project database_backup python -m database_backup.application.backup_databases`. The command validates required configuration before external operations. The scheduled container uses `deploy/entrypoint.sh`.
+From the workspace root, install with `uv sync --project database_backup`.
+After all database, age, S3, and AWS variables above are configured, run one
+configured backup pass with
+`PYTHONPATH=. uv run --project database_backup python -m database_backup.application.backup_databases`.
+The scheduled container uses `deploy/entrypoint.sh`.
+
+## Licence
+
+This repository is published for inspection and portfolio demonstration.
+All rights are reserved; reuse, modification, and redistribution require
+prior written permission.
