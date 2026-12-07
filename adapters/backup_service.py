@@ -65,6 +65,26 @@ from .s3_retention import parse_s3_prefix
 from ..ports.command_runner import CommandRunner
 
 
+def _command_environment(*, postgres: bool = False, aws: bool = False) -> dict[str, str]:
+    """Pass each external command only the environment it needs."""
+    shared_names = {
+        "PATH", "HOME", "LANG", "LC_ALL", "TMPDIR",
+        "SSL_CERT_FILE", "SSL_CERT_DIR",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+        "http_proxy", "https_proxy", "no_proxy",
+    }
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key in shared_names
+        or (postgres and key.startswith("PG"))
+        or (aws and key.startswith("AWS_"))
+    }
+    # Credentials are supplied through a private PGPASSFILE, never PGPASSWORD.
+    environment.pop("PGPASSWORD", None)
+    return environment
+
+
 def validate_postgresql_database_url(database_url: str):
     """Parse and validate a direct PostgreSQL URL accepted by pg_dump."""
     try:
@@ -122,9 +142,7 @@ def backup_postgresql_database(
         os.chmod(temp_dir, 0o700)
         dump = Path(temp_dir) / "database.dump"
         encrypted = Path(temp_dir) / "database.dump.age"
-        child_env = os.environ.copy()
-        # Do not let an unrelated inherited password override URL authentication.
-        child_env.pop("PGPASSWORD", None)
+        child_env = _command_environment(postgres=True)
         dsn = database_url
         if parsed.password is not None:
             # Extract and unquote credentials; embed them in a PGPASSFILE so
@@ -143,17 +161,19 @@ def backup_postgresql_database(
             pass_file.write_text(":".join(escaped) + "\n", encoding="utf-8")
             os.chmod(pass_file, 0o600)
             child_env["PGPASSFILE"] = str(pass_file)
-            # Do not let an inherited PGPASSWORD override the URL credential.
-            child_env.pop("PGPASSWORD", None)
         # Dump to custom format, excluding ownership metadata for portability.
         run(["pg_dump", "--format=custom", "--no-owner", "--file", str(dump), dsn], check=True, env=child_env)
         # Encrypt the plaintext dump with age; only ciphertext leaves this host.
-        run(["age", "--encrypt", "--recipient", age_recipient, "--output", str(encrypted), str(dump)], check=True)
+        run(
+            ["age", "--encrypt", "--recipient", age_recipient, "--output", str(encrypted), str(dump)],
+            check=True,
+            env=_command_environment(),
+        )
         command = ["aws"]
         if endpoint_url:
             command.extend(["--endpoint-url", endpoint_url])
         # Upload only the encrypted file; plaintext is never sent to S3.
         command.extend(["s3", "cp", str(encrypted), key, "--only-show-errors"])
-        run(command, check=True)
+        run(command, check=True, env=_command_environment(aws=True))
     # Temporary directory (and plaintext dump) is removed automatically here.
     return key
