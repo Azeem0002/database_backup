@@ -10,7 +10,7 @@
 
 ## Architecture and ownership
 
-The package follows the project capability layout: `domain/` owns domain contracts, `application/` owns use cases, `ports/` defines external boundaries, and `adapters/` implements provider, persistence, and runtime integrations. The package root is intentionally minimal; supported operations live in their domain, application, port, and adapter modules.
+The package follows the project capability layout: `domain/` owns domain contracts and pure validation, `application/` owns use cases, `ports/` defines external boundaries, and `adapters/` implements provider, persistence, and runtime integrations. The package root is intentionally minimal; supported operations live in their domain, application, port, and adapter modules.
 
 
 ```text
@@ -23,7 +23,7 @@ consumer selects databases/policy -> backup_databases.run_configured_backups
 operator restore check -> age decrypt -> pg_restore to disposable PostgreSQL
 ```
 
-Consumers own database selection and credentials, retention bounds, schedule, restore target, and application-specific recovery checks. `application/backup_databases.py` validates deployment configuration and runs retention setup before backup commands. `adapters/backup_service.py` owns one PostgreSQL dump/encrypt/upload operation. `adapters/s3_retention.py` owns prefix parsing, retention policy, and version/Object Lock/lifecycle verification. `deploy/restore-check.sh` requires explicit disposable-target confirmation and delegates to `adapters/restore_service.py`. The project does not own product schemas or application restore validation.
+Consumers own database selection and credentials, retention bounds, schedule, restore target, and application-specific recovery checks. `domain/validation.py` owns pure database-name and PostgreSQL-URL constraints. `application/backup_databases.py` validates deployment configuration and runs retention setup before backup commands. `adapters/backup_service.py` owns one PostgreSQL dump/encrypt/upload operation. `adapters/s3_retention.py` owns S3-prefix parsing, retention configuration, and version/Object Lock/lifecycle verification. `deploy/restore-check.sh` requires explicit disposable-target confirmation and delegates to `adapters/restore_service.py`. The project does not own product schemas or application restore validation.
 
 ## User-facing vertical slices
 
@@ -58,7 +58,7 @@ Slices describe operator/consumer outcomes. CORE ends after an encrypted backup 
 ```text
 database_backup/
 ├── __init__.py                 Minimal package marker
-├── domain/                      Backup contracts
+├── domain/                      Backup contracts and validation
 ├── application/                 Configured backup runner / module entry point
 ├── ports/                       Command runner boundary
 ├── adapters/                    PostgreSQL dump, encryption, S3 retention, restore adapter

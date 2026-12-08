@@ -56,14 +56,14 @@ from __future__ import annotations
 import hashlib  # Computes a streaming SHA-256 digest for uploaded ciphertext.
 import json  # Parses S3 head-object metadata returned after upload.
 import os  # Environment copy for the pg_dump child process; os.getpid() in the object key; os.chmod for temp dir and pass file.
-import re  # Validates the database backup name characters (letters, numbers, hyphens, underscores).
 import subprocess  # Runs pg_dump, age, and aws CLI; the injected `run` Callable substitutes in tests.
 import tempfile  # TemporaryDirectory(prefix="database-backup-") holds the plaintext dump and ciphertext, then is removed.
 from datetime import datetime, timezone  # Builds the UTC timestamp for the object key; `now` allows deterministic tests.
 from pathlib import Path  # Filesystem paths for the dump, encrypted file, and PGPASSFILE inside the temp directory.
-from urllib.parse import parse_qsl, quote, unquote, urlsplit, urlunsplit  # Parses PostgreSQL URLs and strips passwords into PGPASSFILE.
+from urllib.parse import quote, unquote, urlunsplit  # Strips PostgreSQL passwords into PGPASSFILE.
 
 from .s3_retention import parse_s3_prefix
+from ..domain.validation import validate_database_name, validate_postgresql_database_url
 from ..ports.command_runner import CommandRunner
 
 
@@ -100,26 +100,6 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def validate_postgresql_database_url(database_url: str):
-    """Parse and validate a direct PostgreSQL URL accepted by pg_dump."""
-    try:
-        parsed = urlsplit(database_url)
-        # Accessing .port validates malformed port syntax up front.
-        _ = parsed.port
-    except ValueError as error:
-        raise ValueError("A valid direct PostgreSQL URL is required") from error
-    if parsed.scheme not in {"postgres", "postgresql"} or not parsed.hostname or not parsed.path.strip("/"):
-        raise ValueError("A direct PostgreSQL URL with a host and database name is required")
-    if parsed.password is not None and not parsed.username:
-        raise ValueError("A PostgreSQL URL password requires a username")
-    query_parameters = parse_qsl(parsed.query, keep_blank_values=True)
-    if parsed.fragment or any(key.casefold() == "password" for key, _ in query_parameters):
-        raise ValueError("PostgreSQL URL fragments and query-string passwords are not accepted")
-    if any(key.casefold() == "dbname" for key, _ in query_parameters):
-        raise ValueError("PostgreSQL URL query parameters cannot override the database name")
-    return parsed
-
-
 # =============================================================================
 # LIVE VERTICAL SLICES — ordered by PROJECT_STRUCTURE.md priority
 # Shared URL validation is above. This is the dump/encrypt/upload operation
@@ -139,8 +119,7 @@ def backup_postgresql_database(
 ) -> str:
     """Dump one PostgreSQL database, encrypt it, and upload ciphertext only."""
     # Validate the backup name: only safe characters, bounded length.
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", database_name):
-        raise ValueError("Database backup name must use letters, numbers, hyphens, or underscores")
+    validate_database_name(database_name)
     # Require a direct PostgreSQL URL before starting any external process.
     parsed = validate_postgresql_database_url(database_url)
     # The age public recipient is needed to encrypt the dump before upload.

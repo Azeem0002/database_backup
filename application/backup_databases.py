@@ -57,16 +57,14 @@ returns the uploaded S3 keys. Retention is always verified before any backup run
 from __future__ import annotations
 
 import os  # Reads all backup configuration from environment variables.
-import re  # Validates database backup name characters (letters, numbers, hyphens, underscores) in configured_database_names().
-
 from ..adapters.backup_service import (  # PostgreSQL dump/encrypt/upload contract.
     backup_postgresql_database,  # Dumps one database, encrypts with age, uploads ciphertext only; returns the S3 key.
-    validate_postgresql_database_url,  # Rejects invalid direct URLs before lifecycle changes or any database dump.
 )
 from ..adapters.s3_retention import (  # Prefix-scoped retention setup shared by database backups.
     configure_backup_lifecycle,  # Verifies versioning/Object Lock, applies the scoped lifecycle rule, then verifies it.
     configured_retention_days,  # Validates shared 2-3650 day retention bounds plus optional consumer min/max bounds.
 )
+from ..domain.validation import is_safe_database_name, validate_postgresql_database_url
 
 
 def configured_database_names(raw_names: str) -> list[str]:
@@ -74,7 +72,7 @@ def configured_database_names(raw_names: str) -> list[str]:
     # Split on commas, strip whitespace, and drop empty entries.
     names = [name.strip() for name in raw_names.split(",") if name.strip()]
     # Require at least one name and that every name matches the safe label pattern.
-    if not names or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", name) for name in names):
+    if not names or any(not is_safe_database_name(name) for name in names):
         raise ValueError("BACKUP_DATABASE_NAMES must list one or more safe database names")
     # Duplicates would cause the same database to be backed up twice in one run.
     if len(names) != len(set(names)):
