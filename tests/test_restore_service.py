@@ -13,6 +13,13 @@ def test_restore_uses_private_pgpassfile_and_password_free_command(monkeypatch):
 
     def run(args, **kwargs):
         commands.append((args, kwargs))
+        if args[0] == "psql":
+            assert "secret" not in args[args.index("--dbname") + 1]
+            assert "RESTORE_CHECK_DATABASE_URL" not in kwargs["env"]
+            assert "PGPASSWORD" not in kwargs["env"]
+            assert "DATABASE_BACKUP_URL_OTHER" not in kwargs["env"]
+            assert "SELECT CASE" in args[args.index("--command") + 1]
+            return subprocess.CompletedProcess(args, 0, "empty\\n", "")
         if args[0] == "age":
             assert "AWS_SECRET_ACCESS_KEY" not in kwargs["env"]
             assert "DATABASE_BACKUP_URL_OTHER" not in kwargs["env"]
@@ -42,7 +49,7 @@ def test_restore_uses_private_pgpassfile_and_password_free_command(monkeypatch):
         run=run,
     )
 
-    assert [command[0][0] for command in commands] == ["age", "pg_restore"]
+    assert [command[0][0] for command in commands] == ["psql", "age", "pg_restore"]
     assert commands[1][0][commands[1][0].index("--dbname") + 1] == (
         "postgresql://backup@db.example.test:5432/registry_restore_check?sslmode=require"
     )
@@ -70,3 +77,42 @@ def test_restore_rejects_pgpass_line_injection_before_external_commands():
             run=lambda args, **kwargs: commands.append(args),
         )
     assert commands == []
+
+
+def test_restore_refuses_nonempty_database_before_decrypting_or_restoring():
+    commands = []
+
+    def run(args, **kwargs):
+        commands.append(args)
+        if args[0] == "psql":
+            return subprocess.CompletedProcess(args, 0, "nonempty\\n", "")
+        raise AssertionError("No decrypt or restore command may run for a nonempty target")
+
+    with pytest.raises(ValueError, match="target is not empty"):
+        restore_encrypted_backup(
+            "backup.dump.age",
+            "/secure/age-identity",
+            "postgresql://backup@db.example.test:5432/registry_restore_check",
+            run=run,
+        )
+
+    assert len(commands) == 1
+    assert commands[0][0] == "psql"
+
+
+def test_restore_requires_successful_empty_target_preflight():
+    commands = []
+
+    def run(args, **kwargs):
+        commands.append(args)
+        raise subprocess.CalledProcessError(1, args, stderr="connection failed")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        restore_encrypted_backup(
+            "backup.dump.age",
+            "/secure/age-identity",
+            "postgresql://backup@db.example.test:5432/registry_restore_check",
+            run=run,
+        )
+
+    assert [command[0] for command in commands] == ["psql"]
