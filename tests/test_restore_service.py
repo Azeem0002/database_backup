@@ -19,7 +19,7 @@ def test_restore_uses_private_pgpassfile_and_password_free_command(monkeypatch):
             assert "PGPASSWORD" not in kwargs["env"]
             assert "DATABASE_BACKUP_URL_OTHER" not in kwargs["env"]
             assert "SELECT CASE" in args[args.index("--command") + 1]
-            return subprocess.CompletedProcess(args, 0, "empty\\n", "")
+            return subprocess.CompletedProcess(args, 0, "empty\n", "")
         if args[0] == "age":
             assert "AWS_SECRET_ACCESS_KEY" not in kwargs["env"]
             assert "DATABASE_BACKUP_URL_OTHER" not in kwargs["env"]
@@ -85,7 +85,7 @@ def test_restore_refuses_nonempty_database_before_decrypting_or_restoring():
     def run(args, **kwargs):
         commands.append(args)
         if args[0] == "psql":
-            return subprocess.CompletedProcess(args, 0, "nonempty\\n", "")
+            return subprocess.CompletedProcess(args, 0, "nonempty\n", "")
         raise AssertionError("No decrypt or restore command may run for a nonempty target")
 
     with pytest.raises(ValueError, match="target is not empty"):
