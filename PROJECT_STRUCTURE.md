@@ -6,7 +6,7 @@
 - **Primary users/consumers:** Product deployments that supply databases, credentials, retention policy, and schedule; operators performing recovery drills.
 - **Current boundaries:** Python package functions, configured backup CLI/container entry point, and `deploy/restore-check.sh`.
 - **Persistence and state:** PostgreSQL is read by `pg_dump`; encrypted backup artifacts and S3 lifecycle configuration are stored in S3-compatible object storage. Temporary plaintext is held in a private temporary directory and removed after the run.
-- **Status and evidence:** Dump/encrypt/upload and lifecycle behavior have focused fake-command tests. Live PostgreSQL, age, AWS/S3, container scheduling, and restore integration require deployment verification.
+- **Status and evidence:** Dump/encrypt/upload and lifecycle behavior have focused fake-command tests. GitHub Actions runs a real PostgreSQL 16 + age backup/restore round trip with a simulated S3 command boundary. Live S3-compatible storage, container scheduling, and application-level recovery still require deployment verification.
 
 ## Architecture and ownership
 
@@ -48,7 +48,7 @@ Slices describe operator/consumer outcomes. CORE ends after an encrypted backup 
 - **Boundary/contract:** `deploy/restore-check.sh` (operator interface) and `adapters/restore_service.py::restore_encrypted_backup` (restore adapter).
 - **Entry point and path:** operator environment -> typed `RESTORE-TO-DISPOSABLE-DATABASE` confirmation -> `adapters/restore_service.py::restore_encrypted_backup` -> `age --decrypt` -> private temporary workspace -> password-free `pg_restore` DSN plus mode-0600 `PGPASSFILE` -> consumer checks expected data.
 - **Guard/failure:** Script requires `BACKUP_FILE`, `AGE_IDENTITY_FILE`, and `RESTORE_CHECK_DATABASE_URL`; the adapter rejects database names without the `_restore_check` suffix, moves URL passwords into a private `PGPASSFILE`, strips credentials from the `pg_restore` argument, and removes inherited credential variables from its child environment. The adapter additionally runs a read-only psql preflight and refuses to proceed unless the target has no user-created relations, functions, types, or non-default schemas. The suffix, typed confirmation, and empty-catalog check are guardrails, not proof of operational disposability; the operator must still positively identify a dedicated target.
-- **Evidence:** `tests/test_restore_service.py` verifies suffix rejection, empty-target preflight ordering, nonempty-target rejection, password-free DSN arguments, and mode-0600 `PGPASSFILE`; live PostgreSQL/age restore remains deployment-gated.
+- **Evidence:** `tests/test_restore_service.py` verifies suffix rejection, empty-target preflight ordering, nonempty-target rejection, password-free DSN arguments, and mode-0600 `PGPASSFILE`. `tests/test_postgres_restore_integration.py` exercises real PostgreSQL/age dump, encryption, decryption, restore, and restored-row verification in CI.
 - **Status:** `implemented` as a script; live restore is deployment-gated.
 
 > **RELEASE CHECKPOINT — after slice 2.** Backups can be exercised through a disposable restore workflow; consumer data correctness and hosted recovery time still require a real restore drill.
@@ -94,12 +94,12 @@ database_backup/
 | PostgreSQL URLs are checked before external side effects | `adapters/backup_service.py::validate_postgresql_database_url`, `application/backup_databases.py::run_configured_backups` | `tests/test_backup_contracts.py::test_backup_rejects_non_postgresql_urls_before_running_commands`, `test_backup_runner_validates_every_database_url_before_retention_changes` | Locally verified |
 | Only encrypted dump content is uploaded and remote object metadata/size match the local ciphertext | `adapters/backup_service.py::backup_postgresql_database`, `_sha256_file` | `tests/test_backup_contracts.py::test_backup_upload_dumps_encrypts_uploads_and_verifies_ciphertext`, `test_backup_fails_when_uploaded_artifact_integrity_cannot_be_verified` | Fake AWS CLI verified; live S3/download/decrypt gated |
 | Retention changes preserve other rules and fail closed | `adapters/s3_retention.py::configure_backup_lifecycle`, `merge_lifecycle_rule` | `tests/test_backup_contracts.py::test_lifecycle_configuration_fails_closed_and_applies_scoped_rule`, `test_lifecycle_update_preserves_other_bucket_rules` | Fake AWS CLI verified; live S3 gated |
-| Restore credentials stay out of process arguments and nonempty targets are refused before decrypt/restore | `adapters/restore_service.py::restore_encrypted_backup`, `_verify_empty_restore_target` | `tests/test_restore_service.py` | Fake psql command verified; live PostgreSQL/age restore deployment-gated |
+| Restore credentials stay out of process arguments and nonempty targets are refused before decrypt/restore | `adapters/restore_service.py::restore_encrypted_backup`, `_verify_empty_restore_target` | `tests/test_restore_service.py` | Unit preflight tests plus real PostgreSQL/age round-trip in CI; S3 remains simulated |
 
 ## Automated verification
 
 - `.github/workflows/quality-security.yml` installs locked dependencies, checks deployment shell syntax, runs the test suite, and audits installed dependencies on pushes, pull requests, and weekly.
-- Latest verified run: 16 tests passed; `pip-audit` reported no known vulnerabilities. These checks do not exercise live PostgreSQL, S3, age encryption, or container scheduling.
+- CI provisions PostgreSQL 16 and installs `age`/PostgreSQL client tools to run the real restore round-trip; the S3 command boundary remains simulated. `pip-audit` checks installed Python dependencies. Live S3-compatible storage and container scheduling remain deployment-gated.
 
 ## Evidence and maintenance
 
