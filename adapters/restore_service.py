@@ -34,6 +34,66 @@ def _restore_command_environment(*, postgres: bool = False) -> dict[str, str]:
     return environment
 
 
+RESTORE_TARGET_PREFLIGHT_SQL = """
+SELECT CASE
+    WHEN EXISTS (
+        SELECT 1
+        FROM pg_class AS relation
+        JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+        WHERE namespace.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND namespace.nspname NOT LIKE 'pg_toast%'
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM pg_proc AS procedure
+        JOIN pg_namespace AS namespace ON namespace.oid = procedure.pronamespace
+        WHERE namespace.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND namespace.nspname NOT LIKE 'pg_toast%'
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM pg_type AS type
+        JOIN pg_namespace AS namespace ON namespace.oid = type.typnamespace
+        WHERE namespace.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND namespace.nspname NOT LIKE 'pg_toast%'
+          AND type.typtype <> 'p'
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM pg_namespace
+        WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
+          AND nspname NOT LIKE 'pg_toast%'
+    )
+    THEN 'nonempty'
+    ELSE 'empty'
+END;
+"""
+
+
+def _verify_empty_restore_target(
+    restore_dsn: str,
+    child_env: dict[str, str],
+    run: CommandRunner,
+) -> None:
+    """Refuse restore unless PostgreSQL confirms the target has no user objects."""
+    result = run(
+        [
+            "psql", "--dbname", restore_dsn,
+            "--tuples-only", "--no-align",
+            "--set=ON_ERROR_STOP=1",
+            "--command", RESTORE_TARGET_PREFLIGHT_SQL,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=child_env,
+    )
+    if (result.stdout or "").strip() != "empty":
+        raise ValueError(
+            "Restore target is not empty; create a new disposable database before restoring"
+        )
+
+
 def restore_encrypted_backup(
     backup_file: str,
     age_identity_file: str,
@@ -82,6 +142,10 @@ def restore_encrypted_backup(
             pass_file.write_text(":".join(escaped) + "\n", encoding="utf-8")
             os.chmod(pass_file, 0o600)
             child_env["PGPASSFILE"] = str(pass_file)
+
+        # A name suffix and typed confirmation are not proof of disposability.
+        # Query the selected database before decrypting or writing any backup data.
+        _verify_empty_restore_target(restore_dsn, child_env, run)
 
         dump = Path(temp_dir) / "restore.dump"
         run(

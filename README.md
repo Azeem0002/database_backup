@@ -4,8 +4,9 @@ Project structure, layer ownership, and ordered vertical slices: [PROJECT_STRUCT
 
 Reusable production tooling for PostgreSQL database backups to an S3-compatible
 object store. It creates custom-format `pg_dump` archives, encrypts them with
-`age`, uploads ciphertext, and configures/verifies prefix-scoped S3 lifecycle
-retention for current and noncurrent object versions.
+`age`, uploads ciphertext with a SHA-256 metadata value, then reads the object
+metadata and size back from S3 before reporting success. It also configures and
+verifies prefix-scoped lifecycle retention for current and noncurrent versions.
 
 Consumers own which databases to back up, database access credentials, retention
 period, schedule, bucket/prefix, and any application-specific restore checks.
@@ -49,8 +50,12 @@ directory, creates a mode-0600 `PGPASSFILE` when URL credentials are supplied,
 removes the password from the `pg_restore` command URL, and removes inherited
 `PGPASSWORD` and `RESTORE_CHECK_DATABASE_URL` from the child process
 environment. It rejects target database names without the required suffix.
-The suffix is a guardrail, not proof that a database is disposable: operators
-must create and verify the target themselves.
+The suffix and typed confirmation are guardrails, not proof that a database is
+disposable. Before decrypting or restoring, the adapter connects with `psql`
+and refuses the operation unless the target has no user-created relations,
+functions, types, or non-default schemas. This preflight does not establish
+that the database is safe to overwrite in every operational context; operators
+must still create and positively identify a dedicated disposable target.
 
 ## Runtime and security
 
@@ -62,9 +67,16 @@ generated dumps, and backup artifacts are excluded by `.gitignore`. Never
 commit real credentials, private age identities, database dumps, or customer
 data. Use least-privilege database and object-store identities. External commands receive allowlisted environments: `pg_dump` receives PostgreSQL settings but no AWS or other database URL credentials, `age` receives neither database nor AWS credentials, and `aws` receives AWS settings but no database URL credentials.
 
-GitHub Actions runs the test suite and audits installed Python dependencies
-on pushes, pull requests, and a weekly schedule. These automated checks do
-not replace live PostgreSQL, age, S3, container, or restore-drill verification.
+After uploading, the backup adapter compares S3 `head-object` ContentLength
+and SHA-256 user metadata with the local encrypted artifact. A missing or
+mismatched value fails the backup run. This verifies the stored object metadata
+and size, not an independent download-and-decrypt of the remote object.
+
+GitHub Actions runs the unit suite plus a real PostgreSQL 18 + age dump/encrypt/
+decrypt/restore round-trip on pushes and pull requests, then audits Python
+dependencies. The integration test uses a simulated S3 command boundary; it
+does not verify a live S3-compatible provider, scheduled container operation,
+or application-specific recovery semantics.
 
 ## Install and run in the reusable workspace
 

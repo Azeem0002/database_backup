@@ -53,6 +53,8 @@ private temporary directory and is removed after completion.
 
 from __future__ import annotations
 
+import hashlib  # Computes a streaming SHA-256 digest for uploaded ciphertext.
+import json  # Parses S3 head-object metadata returned after upload.
 import os  # Environment copy for the pg_dump child process; os.getpid() in the object key; os.chmod for temp dir and pass file.
 import re  # Validates the database backup name characters (letters, numbers, hyphens, underscores).
 import subprocess  # Runs pg_dump, age, and aws CLI; the injected `run` Callable substitutes in tests.
@@ -83,6 +85,19 @@ def _command_environment(*, postgres: bool = False, aws: bool = False) -> dict[s
     # Credentials are supplied through a private PGPASSFILE, never PGPASSWORD.
     environment.pop("PGPASSWORD", None)
     return environment
+
+
+class BackupIntegrityError(RuntimeError):
+    """The uploaded ciphertext could not be verified against the local artifact."""
+
+
+def _sha256_file(path: Path) -> str:
+    """Hash a file incrementally without loading a potentially large dump into memory."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def validate_postgresql_database_url(database_url: str):
@@ -172,8 +187,46 @@ def backup_postgresql_database(
         command = ["aws"]
         if endpoint_url:
             command.extend(["--endpoint-url", endpoint_url])
-        # Upload only the encrypted file; plaintext is never sent to S3.
-        command.extend(["s3", "cp", str(encrypted), key, "--only-show-errors"])
-        run(command, check=True, env=_command_environment(aws=True))
+        # Attach a digest of the encrypted artifact as object metadata. This is
+        # checked against S3 after upload; plaintext is never sent to object storage.
+        encrypted_sha256 = _sha256_file(encrypted)
+        encrypted_size = encrypted.stat().st_size
+        command.extend([
+            "s3", "cp", str(encrypted), key,
+            "--metadata", f"sha256={encrypted_sha256}",
+            "--only-show-errors",
+        ])
+        aws_env = _command_environment(aws=True)
+        run(command, check=True, env=aws_env)
+
+        # Read back object metadata and size rather than treating a successful
+        # upload command as proof that the expected artifact was stored.
+        bucket, _prefix = parse_s3_prefix(backup_uri)
+        object_key = key.removeprefix(f"s3://{bucket}/")
+        head_command = ["aws"]
+        if endpoint_url:
+            head_command.extend(["--endpoint-url", endpoint_url])
+        head_command.extend([
+            "s3api", "head-object", "--bucket", bucket,
+            "--key", object_key, "--output", "json",
+        ])
+        result = run(
+            head_command, check=True, capture_output=True, text=True, env=aws_env
+        )
+        try:
+            metadata_response = json.loads(result.stdout or "")
+            metadata = {
+                str(name).lower(): value
+                for name, value in metadata_response["Metadata"].items()
+            }
+            remote_size = int(metadata_response["ContentLength"])
+        except (AttributeError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+            raise BackupIntegrityError(
+                "Uploaded backup metadata could not be verified"
+            ) from error
+        if remote_size != encrypted_size or metadata.get("sha256") != encrypted_sha256:
+            raise BackupIntegrityError(
+                "Uploaded backup size or SHA-256 metadata does not match the local artifact"
+            )
     # Temporary directory (and plaintext dump) is removed automatically here.
     return key
