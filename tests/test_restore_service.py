@@ -50,7 +50,7 @@ def test_restore_uses_private_pgpassfile_and_password_free_command(monkeypatch):
     )
 
     assert [command[0][0] for command in commands] == ["psql", "age", "pg_restore"]
-    assert commands[1][0][commands[1][0].index("--dbname") + 1] == (
+    assert commands[2][0][commands[2][0].index("--dbname") + 1] == (
         "postgresql://backup@db.example.test:5432/registry_restore_check?sslmode=require"
     )
 
