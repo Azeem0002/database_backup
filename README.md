@@ -56,6 +56,8 @@ and refuses the operation unless the target has no user-created relations,
 functions, types, or non-default schemas. This preflight does not establish
 that the database is safe to overwrite in every operational context; operators
 must still create and positively identify a dedicated disposable target.
+The database name must come from the URL path; a `dbname` query parameter is
+rejected so it cannot override the name checked by the restore safeguard.
 
 ## Runtime and security
 

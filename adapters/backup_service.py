@@ -104,17 +104,20 @@ def validate_postgresql_database_url(database_url: str):
     """Parse and validate a direct PostgreSQL URL accepted by pg_dump."""
     try:
         parsed = urlsplit(database_url)
-        if parsed.scheme not in {"postgres", "postgresql"} or not parsed.hostname or not parsed.path.strip("/"):
-            raise ValueError("A direct PostgreSQL URL with a host and database name is required")
         # Accessing .port validates malformed port syntax up front.
         _ = parsed.port
-        if parsed.password is not None and not parsed.username:
-            raise ValueError("A PostgreSQL URL password requires a username")
-        if parsed.fragment or any(key.casefold() == "password" for key, _ in parse_qsl(parsed.query, keep_blank_values=True)):
-            raise ValueError("PostgreSQL URL fragments and query-string passwords are not accepted")
-        return parsed
     except ValueError as error:
         raise ValueError("A valid direct PostgreSQL URL is required") from error
+    if parsed.scheme not in {"postgres", "postgresql"} or not parsed.hostname or not parsed.path.strip("/"):
+        raise ValueError("A direct PostgreSQL URL with a host and database name is required")
+    if parsed.password is not None and not parsed.username:
+        raise ValueError("A PostgreSQL URL password requires a username")
+    query_parameters = parse_qsl(parsed.query, keep_blank_values=True)
+    if parsed.fragment or any(key.casefold() == "password" for key, _ in query_parameters):
+        raise ValueError("PostgreSQL URL fragments and query-string passwords are not accepted")
+    if any(key.casefold() == "dbname" for key, _ in query_parameters):
+        raise ValueError("PostgreSQL URL query parameters cannot override the database name")
+    return parsed
 
 
 # =============================================================================

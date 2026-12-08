@@ -60,10 +60,9 @@ def test_real_postgres_dump_age_encryption_and_restore_round_trip(tmp_path: Path
     target_url = _database_url(target_name)
     env = {**os.environ, "PGPASSWORD": os.getenv("DATABASE_BACKUP_INTEGRATION_PASSWORD", "postgres")}
 
-    _psql(BASE_DATABASE_URL, f'CREATE DATABASE "{source_name}"', env)
-    _psql(BASE_DATABASE_URL, f'CREATE DATABASE "{target_name}"', env)
-
     try:
+        _psql(BASE_DATABASE_URL, f'CREATE DATABASE "{source_name}"', env)
+        _psql(BASE_DATABASE_URL, f'CREATE DATABASE "{target_name}"', env)
         _psql(
             source_url,
             "CREATE TABLE recovery_probe (id integer PRIMARY KEY, payload text NOT NULL); "
