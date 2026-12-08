@@ -6,7 +6,7 @@
 - **Primary users/consumers:** Product deployments that supply databases, credentials, retention policy, and schedule; operators performing recovery drills.
 - **Current boundaries:** Python package functions, configured backup CLI/container entry point, and `deploy/restore-check.sh`.
 - **Persistence and state:** PostgreSQL is read by `pg_dump`; encrypted backup artifacts and S3 lifecycle configuration are stored in S3-compatible object storage. Temporary plaintext is held in a private temporary directory and removed after the run.
-- **Status and evidence:** Dump/encrypt/upload and lifecycle behavior have focused fake-command tests. GitHub Actions runs a real PostgreSQL 16 + age backup/restore round trip with a simulated S3 command boundary. Live S3-compatible storage, container scheduling, and application-level recovery still require deployment verification.
+- **Status and evidence:** Dump/encrypt/upload and lifecycle behavior have focused fake-command tests. GitHub Actions runs a real PostgreSQL 18 + age backup/restore round trip with a simulated S3 command boundary. Live S3-compatible storage, container scheduling, and application-level recovery still require deployment verification.
 
 ## Architecture and ownership
 
@@ -99,7 +99,7 @@ database_backup/
 ## Automated verification
 
 - `.github/workflows/quality-security.yml` installs locked dependencies, checks deployment shell syntax, runs the test suite, and audits installed dependencies on pushes, pull requests, and weekly.
-- CI provisions PostgreSQL 16 and installs `age`/PostgreSQL client tools to run the real restore round-trip; the S3 command boundary remains simulated. `pip-audit` checks installed Python dependencies. Live S3-compatible storage and container scheduling remain deployment-gated.
+- CI provisions PostgreSQL 18 and installs `age`/PostgreSQL client tools to run the real restore round-trip; the S3 command boundary remains simulated. `pip-audit` checks installed Python dependencies. Live S3-compatible storage and container scheduling remain deployment-gated.
 
 ## Evidence and maintenance
 
