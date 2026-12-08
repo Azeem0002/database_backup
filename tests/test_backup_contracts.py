@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from datetime import datetime, timezone
@@ -84,9 +85,10 @@ def test_lifecycle_configuration_fails_closed_and_applies_scoped_rule(monkeypatc
     assert put_calls == []
 
 
-def test_backup_upload_dumps_encrypts_and_uploads_ciphertext_only(monkeypatch):
+def test_backup_upload_dumps_encrypts_uploads_and_verifies_ciphertext(monkeypatch):
     commands = []
     pgpass = []
+    encrypted_bytes = b"encrypted dump"
 
     def run(args, **kwargs):
         commands.append((args, kwargs))
@@ -101,11 +103,24 @@ def test_backup_upload_dumps_encrypts_and_uploads_ciphertext_only(monkeypatch):
         elif args[0] == "age":
             assert "DATABASE_BACKUP_URL_OTHER" not in kwargs["env"]
             assert "AWS_SECRET_ACCESS_KEY" not in kwargs["env"]
-            Path(args[args.index("--output") + 1]).write_bytes(b"encrypted dump")
-        elif args[0] == "aws":
+            Path(args[args.index("--output") + 1]).write_bytes(encrypted_bytes)
+        elif "s3" in args and "cp" in args:
             assert "DATABASE_BACKUP_URL_OTHER" not in kwargs["env"]
             assert kwargs["env"]["AWS_SECRET_ACCESS_KEY"] == "test-aws-secret"
-            assert Path(args[-3]).read_bytes() == b"encrypted dump"
+            assert Path(args[args.index("cp") + 1]).read_bytes() == encrypted_bytes
+            metadata = args[args.index("--metadata") + 1]
+            assert metadata == f"sha256={hashlib.sha256(encrypted_bytes).hexdigest()}"
+        elif "s3api" in args and "head-object" in args:
+            assert args[args.index("--bucket") + 1] == "bucket"
+            assert args[args.index("--key") + 1].startswith("app/registry-")
+            return subprocess.CompletedProcess(
+                args, 0,
+                json.dumps({
+                    "ContentLength": len(encrypted_bytes),
+                    "Metadata": {"sha256": hashlib.sha256(encrypted_bytes).hexdigest()},
+                }),
+                "",
+            )
         return subprocess.CompletedProcess(args, 0, "", "")
 
     monkeypatch.setenv("PGPASSWORD", "inherited-secret")
@@ -117,10 +132,59 @@ def test_backup_upload_dumps_encrypts_and_uploads_ciphertext_only(monkeypatch):
         now=datetime(2026, 1, 2, tzinfo=timezone.utc), run=run,
     )
     assert key.startswith("s3://bucket/app/registry-20260102T000000000000Z-")
-    assert [command[0][0] for command in commands] == ["pg_dump", "age", "aws"]
+    assert [command[0][0] for command in commands] == ["pg_dump", "age", "aws", "aws"]
+    assert commands[-2][0][1:3] == ["--endpoint-url", "https://s3.example.test"]
     assert commands[-1][0][1:3] == ["--endpoint-url", "https://s3.example.test"]
-    assert pgpass[0][0] == "db.example.test:5432:registry:backup:secret\n"
+    assert pgpass[0][0] == "db.example.test:5432:registry:backup:secret\\n"
     assert pgpass[0][1] == 0o600
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        {"ContentLength": 99, "Metadata": {"sha256": "wrong"}},
+        {"ContentLength": 14, "Metadata": {"sha256": "wrong"}},
+        {"ContentLength": 14, "Metadata": {}},
+        {"ContentLength": 14},
+        {},
+    ],
+)
+def test_backup_fails_when_uploaded_artifact_integrity_cannot_be_verified(monkeypatch, remote):
+    from database_backup.adapters.backup_service import BackupIntegrityError
+
+    def run(args, **kwargs):
+        if args[0] == "pg_dump":
+            Path(args[args.index("--file") + 1]).write_bytes(b"dump")
+        elif args[0] == "age":
+            Path(args[args.index("--output") + 1]).write_bytes(b"encrypted dump")
+        elif "s3api" in args:
+            return subprocess.CompletedProcess(args, 0, json.dumps(remote), "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    with pytest.raises(BackupIntegrityError):
+        backup_postgresql_database(
+            "registry", "postgresql://backup@db.example.test:5432/registry",
+            "s3://bucket/backups", "age1recipient", run=run,
+        )
+
+
+def test_backup_fails_when_uploaded_object_metadata_is_unreadable():
+    from database_backup.adapters.backup_service import BackupIntegrityError
+
+    def run(args, **kwargs):
+        if args[0] == "pg_dump":
+            Path(args[args.index("--file") + 1]).write_bytes(b"dump")
+        elif args[0] == "age":
+            Path(args[args.index("--output") + 1]).write_bytes(b"encrypted")
+        elif "s3api" in args:
+            return subprocess.CompletedProcess(args, 0, "not-json", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    with pytest.raises(BackupIntegrityError, match="metadata could not be verified"):
+        backup_postgresql_database(
+            "registry", "postgresql://backup@db.example.test:5432/registry",
+            "s3://bucket/backups", "age1recipient", run=run,
+        )
 
 
 def test_database_name_list_is_validated_and_unique():
