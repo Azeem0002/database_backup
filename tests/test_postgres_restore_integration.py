@@ -55,7 +55,7 @@ def test_real_postgres_dump_age_encryption_and_restore_round_trip(tmp_path: Path
     assert base.scheme in {"postgres", "postgresql"} and base.path.strip("/")
     database_suffix = uuid4().hex[:10]
     source_name = f"backup_source_{database_suffix}"
-    target_name = f"backup_restore_check_{database_suffix}"
+    target_name = f"backup_{database_suffix}_restore_check"
     source_url = _database_url(source_name)
     target_url = _database_url(target_name)
     env = {**os.environ, "PGPASSWORD": os.getenv("DATABASE_BACKUP_INTEGRATION_PASSWORD", "postgres")}
