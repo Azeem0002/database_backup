@@ -135,7 +135,7 @@ def test_backup_upload_dumps_encrypts_uploads_and_verifies_ciphertext(monkeypatc
     assert [command[0][0] for command in commands] == ["pg_dump", "age", "aws", "aws"]
     assert commands[-2][0][1:3] == ["--endpoint-url", "https://s3.example.test"]
     assert commands[-1][0][1:3] == ["--endpoint-url", "https://s3.example.test"]
-    assert pgpass[0][0] == "db.example.test:5432:registry:backup:secret\\n"
+    assert pgpass[0][0] == "db.example.test:5432:registry:backup:secret\n"
     assert pgpass[0][1] == 0o600
 
 
