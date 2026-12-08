@@ -72,7 +72,7 @@ and SHA-256 user metadata with the local encrypted artifact. A missing or
 mismatched value fails the backup run. This verifies the stored object metadata
 and size, not an independent download-and-decrypt of the remote object.
 
-GitHub Actions runs the unit suite plus a real PostgreSQL 16 + age dump/encrypt/
+GitHub Actions runs the unit suite plus a real PostgreSQL 18 + age dump/encrypt/
 decrypt/restore round-trip on pushes and pull requests, then audits Python
 dependencies. The integration test uses a simulated S3 command boundary; it
 does not verify a live S3-compatible provider, scheduled container operation,
