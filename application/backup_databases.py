@@ -8,7 +8,7 @@ missing or the retention check fails, the whole shift stops before any dump runs
 
 Layer diagram:
     backup_databases.py (configured database loop)
-    ├── configured_database_names() [parse + validate BACKUP_DATABASE_NAMES]
+    ├── get_configured_database_names() [parse + validate BACKUP_DATABASE_NAMES]
     ├── run_configured_backups() [retention first, then per-database backup]
     │   ├── configured_retention_days() [from s3_retention]
     │   ├── configure_backup_lifecycle() [from s3_retention]
@@ -26,7 +26,7 @@ Layer diagram:
 Flow diagram (run_configured_backups):
     run_configured_backups()
     -> read BACKUP_S3_URI, BACKUP_AGE_RECIPIENT, BACKUP_DATABASE_NAMES
-    -> configured_database_names() [validated unique label list]
+    -> get_configured_database_names() [validated unique label list]
     -> for each name: resolve DATABASE_BACKUP_URL_<LABEL> [fail if missing]
     -> configured_retention_days() [shared bounds + consumer min/max]
     -> configure_backup_lifecycle(backup_uri, retention_days) [fail closed if unsafe]
@@ -34,8 +34,8 @@ Flow diagram (run_configured_backups):
     -> print uploaded key per database
     -> return list of uploaded S3 keys
 
-Branched conditional flow (configured_database_names):
-    configured_database_names(raw_names)
+Branched conditional flow (get_configured_database_names):
+    get_configured_database_names(raw_names)
     ├─► split on ",", strip whitespace, drop empties
     │   ├─► no names → ValueError("BACKUP_DATABASE_NAMES must list one or more safe database names")
     │   ├─► any name fails [A-Za-z0-9_-]{1,80} → ValueError
@@ -67,7 +67,7 @@ from ..adapters.s3_retention import (  # Prefix-scoped retention setup shared by
 from ..domain.validation import is_safe_database_name, validate_postgresql_database_url
 
 
-def configured_database_names(raw_names: str) -> list[str]:
+def get_configured_database_names(raw_names: str) -> list[str]:
     """Parse a unique comma-separated list of safe database backup names."""
     # Split on commas, strip whitespace, and drop empty entries.
     names = [name.strip() for name in raw_names.split(",") if name.strip()]
@@ -92,7 +92,7 @@ def run_configured_backups() -> list[str]:
     recipient = os.environ.get("BACKUP_AGE_RECIPIENT", "")
     if not recipient.strip():
         raise ValueError("BACKUP_AGE_RECIPIENT must contain an age public recipient")
-    names = configured_database_names(os.environ.get("BACKUP_DATABASE_NAMES", ""))
+    names = get_configured_database_names(os.environ.get("BACKUP_DATABASE_NAMES", ""))
     database_urls: dict[str, str] = {}
     for name in names:
         # Map each safe label to its direct PostgreSQL backup URL env var.
