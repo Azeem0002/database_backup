@@ -98,6 +98,7 @@ class BackupConfigurationError(RuntimeError):
 
 # SHARED CONTRACT — validates the scoped destination used by backup retention.
 # STANDALONE — copy unchanged only with a local backup-retention implementation.
+# SECURITY TYPE: destination validation; constrain lifecycle and upload scope to a bucket prefix.
 def parse_s3_prefix(uri: str) -> tuple[str, str]:
     """Return bucket and non-empty object prefix from an s3:// URI."""
     if not uri.startswith("s3://"):

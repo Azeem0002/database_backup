@@ -70,6 +70,7 @@ END;
 """
 
 
+# SECURITY TYPE: destructive-operation guard; refuse restore into a non-empty database.
 def _verify_empty_restore_target(
     restore_dsn: str,
     child_env: dict[str, str],
@@ -94,6 +95,7 @@ def _verify_empty_restore_target(
         )
 
 
+# SECURITY TYPE: restore-target protection, secret isolation, and encrypted-at-rest handling.
 def restore_encrypted_backup(
     backup_file: str,
     age_identity_file: str,

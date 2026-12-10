@@ -17,6 +17,7 @@ def validate_database_name(value: str) -> str:
     return value
 
 
+# SECURITY TYPE: secret-bearing connection-string validation and command-injection reduction.
 def validate_postgresql_database_url(database_url: str):
     """Parse and validate a direct PostgreSQL URL accepted by pg_dump."""
     try:

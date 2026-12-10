@@ -67,6 +67,7 @@ from ..domain.validation import validate_database_name, validate_postgresql_data
 from ..ports.command_runner import CommandRunner
 
 
+# SECURITY TYPE: subprocess credential isolation (least-privilege environment).
 def _command_environment(*, postgres: bool = False, aws: bool = False) -> dict[str, str]:
     """Pass each external command only the environment it needs."""
     shared_names = {
@@ -107,6 +108,8 @@ def _sha256_file(path: Path) -> str:
 # =============================================================================
 # SHARED CONTRACT — product backup jobs use this PostgreSQL dump/encrypt/upload operation.
 # STANDALONE — prefer invoking database_backup; copy the mechanics only when the app must run without that package.
+# SECURITY TYPE: private plaintext handling, encryption, credential isolation,
+# and uploaded-artifact integrity verification.
 def backup_postgresql_database(
     database_name: str,
     database_url: str,
