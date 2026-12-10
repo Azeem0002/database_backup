@@ -92,7 +92,7 @@ class BackupIntegrityError(RuntimeError):
     """The uploaded ciphertext could not be verified against the local artifact."""
 
 
-def _sha256_file(path: Path) -> str:
+def _calculate_file_sha256(path: Path) -> str:
     """Hash a file incrementally without loading a potentially large dump into memory."""
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -174,7 +174,7 @@ def backup_postgresql_database(
             command.extend(["--endpoint-url", endpoint_url])
         # Attach a digest of the encrypted artifact as object metadata. This is
         # checked against S3 after upload; plaintext is never sent to object storage.
-        encrypted_sha256 = _sha256_file(encrypted)
+        encrypted_sha256 = _calculate_file_sha256(encrypted)
         encrypted_size = encrypted.stat().st_size
         command.extend([
             "s3", "cp", str(encrypted), key,
