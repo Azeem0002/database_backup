@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from database_backup.application import backup_databases
-from database_backup.application.backup_databases import configured_database_names
+from database_backup.application.backup_databases import get_configured_database_names
 from database_backup.adapters.backup_service import backup_postgresql_database
 from database_backup.adapters.s3_retention import (
     BackupConfigurationError,
@@ -188,11 +188,11 @@ def test_backup_fails_when_uploaded_object_metadata_is_unreadable():
 
 
 def test_database_name_list_is_validated_and_unique():
-    assert configured_database_names("registry, secure-login") == ["registry", "secure-login"]
+    assert get_configured_database_names("registry, secure-login") == ["registry", "secure-login"]
     with pytest.raises(ValueError):
-        configured_database_names("registry,registry")
+        get_configured_database_names("registry,registry")
     with pytest.raises(ValueError):
-        configured_database_names("../outside")
+        get_configured_database_names("../outside")
 
 
 def test_consumer_can_bound_retention_without_changing_shared_default(monkeypatch):
