@@ -57,7 +57,7 @@ Slices describe operator/consumer outcomes. CORE ends after an encrypted backup 
 
 ```text
 database_backup/
-├── __init__.py                 Minimal package marker
+├── __init__.py                 Public configured-backup use case
 ├── domain/                      Backup contracts and validation
 ├── application/                 Configured backup runner / module entry point
 ├── ports/                       Command runner boundary

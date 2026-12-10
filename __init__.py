@@ -1,1 +1,19 @@
-"""Reusable encrypted PostgreSQL backup and S3 retention tooling."""
+"""Public configured database-backup use case."""
+
+from importlib import import_module
+from typing import Any
+
+__all__ = ["run_configured_backups"]
+
+
+def __getattr__(name: str) -> Any:
+    if name not in __all__:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = import_module(".application.backup_databases", __name__)
+    value = getattr(module, name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
