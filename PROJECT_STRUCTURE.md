@@ -58,15 +58,39 @@ Slices describe operator/consumer outcomes. CORE ends after an encrypted backup 
 ```text
 database_backup/
 ├── __init__.py                 Public configured-backup use case
+├── __main__.py                  CLI/module entry point
 ├── domain/                      Backup contracts and validation
 ├── application/                 Configured backup runner / module entry point
 ├── ports/                       Command runner boundary
 ├── adapters/                    PostgreSQL dump, encryption, S3 retention, restore adapter
-├── infrastructure/              Infrastructure package marker
 ├── deploy/                      Container, UTC scheduler, and restore-check scripts
-├── tests/
-└── pyproject.toml + uv.lock
+├── tests/                       Unit, contract, scheduler, and restore integration tests
+├── deploy/                      Container, UTC scheduler, and restore-check scripts
+├── pyproject.toml
+└── uv.lock
 ```
+
+## Branched operator flow
+
+```text
+Configured backup run
+  ├─ any URL, label, recipient, prefix, or retention rule invalid -> stop before dump
+  └─ all configuration valid
+       ├─ S3 versioning/lifecycle unsafe or unverifiable -> fail closed
+       └─ retention verified -> dump -> encrypt -> upload ciphertext
+            ├─ size/digest metadata mismatch -> report failure; clean plaintext
+            └─ metadata and size match -> report uploaded artifact
+
+Restore check
+  ├─ confirmation, suffix, credentials, or URL invalid -> reject
+  └─ disposable target preflight
+       ├─ target contains user objects -> reject before decrypt/restore
+       └─ target empty -> decrypt privately -> restore -> operator validates data
+```
+
+## Backend requirements by slice
+
+The backup library is a command-oriented backend capability. It owns no HTTP API, application database, users, access roles, or product audit log. Its durable output is encrypted object storage plus the configured retention rules. PostgreSQL credentials, encryption keys, object-store credentials, schedules, and application-level recovery decisions belong to the consuming deployment. The test boundary covers external command contracts and, in CI, a real local PostgreSQL/age round trip; live object storage and production recovery remain deployment checks.
 
 ## Integrations and operations
 

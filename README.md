@@ -93,3 +93,7 @@ The scheduled container uses `deploy/entrypoint.sh`.
 This repository is published for inspection and portfolio demonstration.
 All rights are reserved; reuse, modification, and redistribution require
 prior written permission.
+
+## Vertical-slice map
+
+See [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) for the backup and restore user stories, fail-closed branches, boundaries, and verification evidence. Keep orchestration in `application/`, pure configuration rules in `domain/`, subprocess execution behind `ports/`, and PostgreSQL/age/S3 mechanics in `adapters/`.
