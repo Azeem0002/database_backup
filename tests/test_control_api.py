@@ -5,6 +5,7 @@ import json
 import hashlib
 from pathlib import Path
 from types import SimpleNamespace
+import time
 
 import pytest
 
@@ -237,7 +238,7 @@ def test_health_marks_a_stale_scheduler_degraded(monkeypatch):
     monkeypatch.setattr(api, "get_backup_policy", lambda: {"enabled": True})
     monkeypatch.setattr(api, "get_latest_backup_job", lambda _: None)
     monkeypatch.setattr(api, "list_backup_jobs", lambda _: [])
-    monkeypatch.setattr(api, "_scheduler_last_tick", 1.0)
+    monkeypatch.setattr(api, "_scheduler_last_tick", time.monotonic() - 91)
     result = api.get_service_health()
     assert result.status_code == 503
 
