@@ -53,9 +53,8 @@ Branched conditional flow (configure_backup_lifecycle):
     └─► expected_rule not in returned rules → BackupConfigurationError("Bucket lifecycle rule did not match...")
 
 This module exposes one public contract: configure_backup_lifecycle() verifies and
-applies prefix-scoped retention in managed mode. Explicit external mode validates
-the destination and retention policy but leaves provider lifecycle rules untouched;
-operators must manage and verify those rules outside this service.
+applies prefix-scoped retention. It raises BackupConfigurationError on any unsafe
+or unverifiable state (fail closed).
 """
 
 from __future__ import annotations
@@ -175,19 +174,9 @@ def configure_backup_lifecycle(
     rule_id: str = "database-backup-retention",
     run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> None:
-    """Verify and apply scoped retention, unless external management is explicit."""
+    """Verify versioning/Object Lock, apply the scoped rule, then verify it."""
     bucket, prefix = parse_s3_prefix(backup_uri)
     expected_rule = lifecycle_rule(prefix, retention_days, rule_id)
-
-    # Backblaze's web-console scoped Read/Write keys can upload and inspect
-    # objects but do not expose bucket lifecycle-management capabilities.
-    # In external mode, lifecycle rules must be managed separately by the
-    # operator; do not pretend they were applied or verified here.
-    lifecycle_mode = os.environ.get("BACKUP_LIFECYCLE_MODE", "managed").strip().lower()
-    if lifecycle_mode not in {"managed", "external"}:
-        raise BackupConfigurationError("BACKUP_LIFECYCLE_MODE must be 'managed' or 'external'")
-    if lifecycle_mode == "external":
-        return
 
     def aws(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         # Build an aws s3api call with bucket, JSON output, and optional endpoint.
@@ -295,10 +284,7 @@ def main() -> None:
         rule_id=os.environ.get("BACKUP_LIFECYCLE_RULE_ID", "database-backup-retention"),
     )
     bucket, prefix = parse_s3_prefix(backup_uri)
-    if os.environ.get("BACKUP_LIFECYCLE_MODE", "managed").strip().lower() == "external":
-        print(f"External lifecycle mode selected for s3://{bucket}/{prefix}; provider lifecycle was not changed or verified.")
-    else:
-        print(f"Verified lifecycle for s3://{bucket}/{prefix}: current objects expire after {days - 1} days; noncurrent versions after 1 day.")
+    print(f"Verified lifecycle for s3://{bucket}/{prefix}: current objects expire after {days - 1} days; noncurrent versions after 1 day.")
 
 
 if __name__ == "__main__":
