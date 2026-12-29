@@ -42,6 +42,7 @@ from .adapters.control_store import (
     list_pending_failure_notifications,
     mark_failure_notification_sent,
     mark_backup_job_running,
+    mark_production_restore_reconciliation_required,
     update_backup_policy,
 )
 from .application.backup_databases import run_configured_backups
@@ -143,8 +144,9 @@ def _execute_backup_job(job_id: str, retention_days: int, *, scheduled: bool = F
 
 
 def _execute_production_restore(job_id: str, backup_id: str, retention_days: int) -> None:
-    """Create a fresh encrypted pre-restore backup before requesting Supabase PITR."""
+    """Create a pre-restore backup, then preserve a fail-closed state around Supabase PITR."""
     mark_backup_job_running(job_id)
+    restore_request_started = False
     try:
         policy = get_backup_policy()
         configure_backup_retention_tiers(
@@ -156,6 +158,10 @@ def _execute_production_restore(job_id: str, backup_id: str, retention_days: int
         for key in pre_restore_keys:
             if not verify_backup_object(key)["verified"]:
                 raise RuntimeError("Pre-restore backup failed independent integrity verification")
+        # Persist the uncertain-outcome state BEFORE the external request. If the
+        # process dies or the request times out, automatic backups remain paused.
+        mark_production_restore_reconciliation_required(job_id)
+        restore_request_started = True
         restore_supabase_backup(backup_id)
         # Supabase PITR is asynchronous; acceptance is not evidence that recovery finished.
         pre_restore_job_id = create_backup_job("pre_restore", retention_days)
@@ -163,6 +169,12 @@ def _execute_production_restore(job_id: str, backup_id: str, retention_days: int
         finish_backup_job(pre_restore_job_id, artifact_keys=pre_restore_keys)
         finish_backup_job(job_id, artifact_keys=[], accepted=True)
     except Exception as error:
+        if restore_request_started:
+            # The provider may have accepted the request despite a timeout or process
+            # interruption. Require explicit Head Admin reconciliation before resuming.
+            mark_production_restore_reconciliation_required(job_id)
+            _logger.error("Production restore outcome requires owner reconciliation: %s", type(error).__name__)
+            return
         # The restoration request is never sent when the pre-restore backup fails.
         finish_backup_job(job_id, artifact_keys=[], error_type=type(error).__name__[:80])
         _notify_failure(job_id)
@@ -225,7 +237,7 @@ def _has_unfinished_operation() -> bool:
     """Keep backup work stopped until an accepted production restore is verified."""
     return any(
         job["status"] in {"queued", "running"}
-        or (job["kind"] == "production_restore" and job["status"] == "accepted")
+        or (job["kind"] == "production_restore" and job["status"] in {"accepted", "reconciliation_required"})
         for job in list_backup_jobs(200)
     )
 
