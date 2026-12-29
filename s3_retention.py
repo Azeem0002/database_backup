@@ -178,6 +178,16 @@ def configure_backup_lifecycle(
     bucket, prefix = parse_s3_prefix(backup_uri)
     expected_rule = lifecycle_rule(prefix, retention_days, rule_id)
 
+    # Backblaze's web-console scoped Read/Write keys can upload and inspect
+    # objects but do not expose bucket lifecycle-management capabilities.
+    # In external mode, lifecycle rules must be managed separately by the
+    # operator; do not pretend they were applied or verified here.
+    lifecycle_mode = os.environ.get("BACKUP_LIFECYCLE_MODE", "managed").strip().lower()
+    if lifecycle_mode not in {"managed", "external"}:
+        raise BackupConfigurationError("BACKUP_LIFECYCLE_MODE must be 'managed' or 'external'")
+    if lifecycle_mode == "external":
+        return
+
     def aws(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         # Build an aws s3api call with bucket, JSON output, and optional endpoint.
         return run(
@@ -284,7 +294,10 @@ def main() -> None:
         rule_id=os.environ.get("BACKUP_LIFECYCLE_RULE_ID", "database-backup-retention"),
     )
     bucket, prefix = parse_s3_prefix(backup_uri)
-    print(f"Verified lifecycle for s3://{bucket}/{prefix}: current objects expire after {days - 1} days; noncurrent versions after 1 day.")
+    if os.environ.get("BACKUP_LIFECYCLE_MODE", "managed").strip().lower() == "external":
+        print(f"External lifecycle mode selected for s3://{bucket}/{prefix}; provider lifecycle was not changed or verified.")
+    else:
+        print(f"Verified lifecycle for s3://{bucket}/{prefix}: current objects expire after {days - 1} days; noncurrent versions after 1 day.")
 
 
 if __name__ == "__main__":
