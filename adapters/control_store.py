@@ -76,10 +76,17 @@ def initialize_control_store() -> None:
         connection = _connect()
         try:
             # A job left running across process restart did not confirm completion.
+            interrupted_at = datetime.now(timezone.utc).isoformat()
+            # A production restore may have reached Supabase before the process died.
+            # Keep it blocked for explicit owner reconciliation; never auto-resume backups.
+            connection.execute(
+                "UPDATE backup_jobs SET status='reconciliation_required', error_type='restore_outcome_unknown' "
+                "WHERE kind='production_restore' AND status='running'",
+            )
             connection.execute(
                 "UPDATE backup_jobs SET status='failed', completed_at=?, error_type='process_interrupted' "
-                "WHERE status IN ('queued', 'running')",
-                (datetime.now(timezone.utc).isoformat(),),
+                "WHERE status IN ('queued', 'running') AND kind!='production_restore'",
+                (interrupted_at,),
             )
             connection.commit()
         finally:
@@ -107,16 +114,23 @@ def create_scheduled_job_for_today(retention_days: int) -> str | None:
     connection = _connect()
     try:
         connection.execute("BEGIN IMMEDIATE")
-        existing = connection.execute(
-            "SELECT id FROM backup_jobs WHERE kind=? LIMIT 1", (f"scheduled:{today}",),
-        ).fetchone()
-        if existing:
+        prefix = f"scheduled:{today}:"
+        attempts = connection.execute(
+            "SELECT kind, status FROM backup_jobs WHERE kind LIKE ? ORDER BY started_at DESC",
+            (f"{prefix}%",),
+        ).fetchall()
+        if any(row["status"] in {"queued", "running", "succeeded"} for row in attempts):
+            connection.commit()
+            return None
+        # Retry failed/interrupted daily runs, but cap attempts to avoid an endless loop.
+        attempt_number = len(attempts) + 1
+        if attempt_number > 3:
             connection.commit()
             return None
         job_id = str(uuid4())
         connection.execute(
             "INSERT INTO backup_jobs(id, kind, status, started_at, retention_days) VALUES (?, ?, 'queued', ?, ?)",
-            (job_id, f"scheduled:{today}", datetime.now(timezone.utc).isoformat(), retention_days),
+            (job_id, f"{prefix}{attempt_number}", datetime.now(timezone.utc).isoformat(), retention_days),
         )
         connection.commit()
         return job_id
