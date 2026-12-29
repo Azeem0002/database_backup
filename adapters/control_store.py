@@ -164,6 +164,20 @@ def finish_backup_job(
         connection.close()
 
 
+def mark_production_restore_reconciliation_required(job_id: str) -> None:
+    """Keep automatic backups blocked when the provider restore outcome is uncertain."""
+    connection = _connect()
+    try:
+        connection.execute(
+            "UPDATE backup_jobs SET status='reconciliation_required', error_type='restore_outcome_unknown' "
+            "WHERE id=? AND kind='production_restore' AND status='running'",
+            (job_id,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
 def confirm_production_restore(job_id: str) -> bool:
     """Mark an accepted asynchronous PITR job complete only after owner verification."""
     connection = _connect()
@@ -171,7 +185,7 @@ def confirm_production_restore(job_id: str) -> bool:
         connection.execute("BEGIN IMMEDIATE")
         cursor = connection.execute(
             "UPDATE backup_jobs SET status='succeeded', completed_at=? "
-            "WHERE id=? AND kind='production_restore' AND status='accepted'",
+            "WHERE id=? AND kind='production_restore' AND status IN ('accepted', 'reconciliation_required')",
             (datetime.now(timezone.utc).isoformat(), job_id),
         )
         connection.commit()
