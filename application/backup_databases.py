@@ -85,7 +85,7 @@ def configured_database_names(raw_names: str) -> list[str]:
 # Shared validation and retention helpers are defined above. Start with
 # run_configured_backups, then follow the documented restore verification flow.
 # =============================================================================
-def run_configured_backups() -> list[str]:
+def run_configured_backups(*, retention_days: int | None = None) -> list[str]:
     """Apply retention first, then back up every configured database."""
     # Read all required configuration from the deployment environment.
     backup_uri = os.environ.get("BACKUP_S3_URI", "")
@@ -103,14 +103,26 @@ def run_configured_backups() -> list[str]:
         except ValueError as error:
             raise ValueError(f"{variable} must contain a valid direct PostgreSQL backup URL") from error
     # Retention must pass verification before any dump runs (fail closed ordering).
-    retention_days = configured_retention_days(os.environ.get("BACKUP_RETENTION_DAYS", "90"))
+    tiered_job = retention_days is not None
+    if retention_days is None:
+        retention_days = configured_retention_days(os.environ.get("BACKUP_RETENTION_DAYS", "90"))
+    else:
+        retention_days = configured_retention_days(str(retention_days))
     endpoint_url = os.environ.get("S3_ENDPOINT_URL") or None
+    # API-driven jobs write into the daily tier; direct CLI calls keep the legacy root prefix.
+    lifecycle_uri = f"{backup_uri.rstrip('/')}/daily" if tiered_job else backup_uri
+    lifecycle_rule_id = os.environ.get("BACKUP_LIFECYCLE_RULE_ID", "database-backup-retention")
+    if tiered_job:
+        lifecycle_rule_id += "-daily"
     configure_backup_lifecycle(
-        backup_uri,
+        lifecycle_uri,
         retention_days,
         endpoint_url=endpoint_url,
-        rule_id=os.environ.get("BACKUP_LIFECYCLE_RULE_ID", "database-backup-retention"),
+        rule_id=lifecycle_rule_id,
     )
+
+    if tiered_job:
+        backup_uri = lifecycle_uri
 
     uploaded: list[str] = []
     for name in names:
