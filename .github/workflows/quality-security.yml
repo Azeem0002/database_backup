@@ -54,5 +54,8 @@ jobs:
           DATABASE_BACKUP_INTEGRATION_PASSWORD: postgres
         run: PYTHONPATH=.. uv run --locked pytest
 
+      - name: Build standalone service image
+        run: docker build --file deploy/Dockerfile --tag database-backup:ci .
+
       - name: Audit installed dependencies
         run: uv run --locked --with pip-audit pip-audit

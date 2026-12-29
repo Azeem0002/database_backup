@@ -24,7 +24,9 @@ backup tool; its purpose and restore format are different.
   embedded, put the password in URL userinfo so the runner can move it into a
   mode-0600 `PGPASSFILE`; password query parameters and URL fragments are
   rejected to keep credentials out of the `pg_dump` command line.
-- `BACKUP_AGE_RECIPIENT`: age public key. Keep the private identity offline.
+- `BACKUP_AGE_RECIPIENT`: age public key. The private identity stays separate;
+  mount it read-only only when independent decryption checks or staging restore
+  are enabled.
 - `BACKUP_S3_URI`: non-root `s3://bucket/prefix` destination.
 - `BACKUP_RETENTION_DAYS`: 2–3650 days; default 90. Current versions expire
   after one day less than the cap, and noncurrent versions after one day.
@@ -87,6 +89,66 @@ After all database, age, S3, and AWS variables above are configured, run one
 configured backup pass with
 `PYTHONPATH=. uv run --project database_backup python -m database_backup.application.backup_databases`.
 The scheduled container uses `deploy/entrypoint.sh`.
+
+## Secure Login control API
+
+The optional authenticated HTTP boundary serves Control Center status, encrypted
+object history, manual backup, byte-level verification, short-lived ciphertext
+downloads, and schedule/retention policy. It runs in the separate
+`database_backup` service process and keeps one Uvicorn worker because its
+job lock and request-failure limiter are process-local. Mount durable storage
+at `/var/lib/database_backup`; it holds the SQLite policy and job journal.
+
+Configure the existing backup variables above plus:
+
+- `DATABASE_BACKUP_SECURE_LOGIN_API_TOKEN`: random service bearer secret of at
+  least 32 characters; configure the same value as
+  `DATABASE_BACKUP_API_TOKEN` in Secure Login. Keep both server-side.
+- `DATABASE_BACKUP_STATE_PATH`: optional state-file override; the parent path
+  must be on a durable mounted volume.
+- `DATABASE_BACKUP_SUPABASE_PROJECT_REF`: the 20-character project reference
+  used to list native backups and request PITR.
+- `DATABASE_BACKUP_SUPABASE_MANAGEMENT_TOKEN`: least-privilege Supabase
+  Management API token with `backups_read` and `backups_write` access.
+- `DATABASE_BACKUP_SECURE_LOGIN_URL`: HTTPS origin of the Secure Login backend,
+  used only to deliver a durable failure notification to the Head Admin.
+- `DATABASE_BACKUP_AGE_IDENTITY_FILE`: read-only mounted path for the age
+  private identity. Independent automatic verification decrypts each uploaded
+  object and checks its PostgreSQL archive table; staging restore uses the same
+  identity. Keep the file outside the image and repository.
+- `DATABASE_BACKUP_STAGING_URL_<LABEL>`: server-only PostgreSQL connection URL
+  to a dedicated empty staging database ending in `_restore_check`, one per
+  configured database label.
+
+Production restoration is limited to a completed Supabase-native backup with
+PITR enabled. The service first creates an encrypted pre-restore backup, then
+requests Supabase PITR. Supabase handles the live database operation. A 202
+response and an `accepted` job status mean only that the request was accepted;
+they do not prove restore completion. Scheduled and manual backup jobs remain
+paused until the Head Admin separately verifies recovery, the Control Center
+checks Secure Login database connectivity and migrations, and the Head Admin
+records a second audited, step-up protected confirmation. Keep the maintenance
+window active through these checks. Restoring a
+database_backup S3 artifact into production is not exposed by this API. S3
+artifacts can be restored to staging only through the Head Admin Control
+Center flow and only into a configured, positively identified empty disposable
+database. The existing CLI restore keeps the same empty-target guard.
+
+The job journal shows operational failures in the Control Center and does not
+count them as successful. A failed job retries an authenticated callback to
+Secure Login until its durable Head Admin notification is confirmed. The
+`/health` endpoint reports scheduler freshness and last successful backup for
+an external uptime monitor. Configure a monitor to alert when this endpoint is
+unavailable/degraded or when the last success exceeds the chosen recovery-point
+objective; the monitor itself is deployment configuration.
+
+The API retention defaults are daily 14 days, weekly 56 days and monthly 365
+days. Scheduled daily ciphertexts are copied server-side to stable weekly and
+monthly period keys, then each prefix receives its own verified lifecycle rule.
+The old root lifecycle rule remains as a 365-day upper bound. Manual backups
+remain in the daily tier. Full independent verification requires the mounted
+private age identity, so a service compromise can reach that decryption key;
+isolate it as a read-only runtime secret and rotate it if exposed.
 
 ## Licence
 

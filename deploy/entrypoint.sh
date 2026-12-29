@@ -4,9 +4,6 @@ set -eu
 export PYTHONPATH=/opt
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-# Validate storage retention before starting the unprivileged scheduler.
-python3 -m database_backup.adapters.s3_retention
-
-# The scheduler runs in this process and inherits the container's configured
-# environment; no privileged cron daemon or secret-bearing crontab is needed.
-exec python3 /opt/database_backup/deploy/scheduler.py
+# The dedicated database_backup service hosts its authenticated control API and
+# policy-driven scheduler; it is deployed separately from Secure Login.
+exec python3 -m uvicorn database_backup.api:app --host 0.0.0.0 --port "${PORT:-8000}" --workers 1
