@@ -53,8 +53,9 @@ Branched conditional flow (configure_backup_lifecycle):
     └─► expected_rule not in returned rules → BackupConfigurationError("Bucket lifecycle rule did not match...")
 
 This module exposes one public contract: configure_backup_lifecycle() verifies and
-applies prefix-scoped retention. It raises BackupConfigurationError on any unsafe
-or unverifiable state (fail closed).
+applies prefix-scoped retention in managed mode. Explicit external mode validates
+the destination and retention policy but leaves provider lifecycle rules untouched;
+operators must manage and verify those rules outside this service.
 """
 
 from __future__ import annotations
@@ -174,7 +175,7 @@ def configure_backup_lifecycle(
     rule_id: str = "database-backup-retention",
     run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> None:
-    """Verify versioning/Object Lock, apply the scoped rule, then verify it."""
+    """Verify and apply scoped retention, unless external management is explicit."""
     bucket, prefix = parse_s3_prefix(backup_uri)
     expected_rule = lifecycle_rule(prefix, retention_days, rule_id)
 
