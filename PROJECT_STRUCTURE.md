@@ -2,7 +2,7 @@
 
 ## Product and scope
 
-- **Product outcome:** Create encrypted PostgreSQL database backups in S3-compatible storage and configure version-aware retention; provide an operator restore-check script for disposable databases.
+- **Product outcome:** Create encrypted PostgreSQL database backups in S3-compatible storage and configure version-aware retention in managed mode; support an explicit externally managed lifecycle mode for restricted provider keys; provide an operator restore-check script for disposable databases.
 - **Primary users/consumers:** Product deployments that supply databases, credentials, retention policy, and schedule; operators performing recovery drills.
 - **Current boundaries:** Python package functions, configured backup CLI/container entry point, and `deploy/restore-check.sh`.
 - **Persistence and state:** PostgreSQL is read by `pg_dump`; encrypted backup artifacts and S3 lifecycle configuration are stored in S3-compatible object storage. Temporary plaintext is held in a private temporary directory and removed after the run.
@@ -96,7 +96,7 @@ The backup library is a command-oriented backend capability. It owns no HTTP API
 
 - **PostgreSQL:** Configure `BACKUP_DATABASE_NAMES` and one `DATABASE_BACKUP_URL_<LABEL>` for each safe label. URLs must be direct `postgres://` or `postgresql://` URLs with host and database path. Use a least-privilege backup identity.
 - **Encryption:** Set `BACKUP_AGE_RECIPIENT` to the public recipient. Keep the private age identity separately/offline; it is required only for restore.
-- **S3-compatible storage:** Set `BACKUP_S3_URI` to a bucket plus non-empty prefix. Configure AWS credentials/region and optional `S3_ENDPOINT_URL`. Versioning must be enabled; Object Lock defaults stricter than the selected retention are rejected. Unrelated lifecycle rules are preserved.
+- **S3-compatible storage:** Set `BACKUP_S3_URI` to a bucket plus non-empty prefix. Configure AWS credentials/region and optional `S3_ENDPOINT_URL`. Managed mode verifies versioning and Object Lock, applies prefix lifecycle rules, and preserves unrelated rules. Set `BACKUP_LIFECYCLE_MODE=external` only when the provider key cannot manage lifecycle rules; this skips all provider lifecycle changes and verification, so the operator must configure and verify retention separately.
 - **Retention:** `BACKUP_RETENTION_DAYS` defaults to 90 and is bounded to 2–3650 days; optional `BACKUP_RETENTION_MIN_DAYS` and `BACKUP_RETENTION_MAX_DAYS` constrain consumer policy.
 - **Runtime:** `deploy/entrypoint.sh`, `deploy/Dockerfile`, and `deploy/scheduler.py` provide the container path. The scheduler runs daily at 03:00 UTC in the unprivileged process and inherits the configured environment without writing secrets to cron files. Monitoring remains deployment-owned; this code does not prove a scheduled run has completed.
 - **Recovery:** Run the restore script only against a newly created database ending in `_restore_check`, then perform product-specific record checks. The adapter isolates URL passwords in a private `PGPASSFILE`. The name suffix is not a substitute for operator verification. No restore RTO/capacity claim is established without a live drill.

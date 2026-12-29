@@ -36,6 +36,11 @@ backup tool; its purpose and restore format are different.
 - `S3_ENDPOINT_URL`: optional S3-compatible endpoint.
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`: object
   store credentials and region.
+- `BACKUP_LIFECYCLE_MODE`: `managed` by default; set to `external` only when
+  the object-store key cannot manage bucket lifecycle rules. External mode does
+  not create, change, or verify retention rules. The operator must configure and
+  verify provider-side lifecycle rules separately; otherwise uploaded backups
+  remain stored until manually removed.
 
 The runner validates every configured database URL before changing lifecycle
 configuration, then verifies retention at startup and before every scheduled backup.

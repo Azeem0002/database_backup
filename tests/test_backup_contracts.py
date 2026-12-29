@@ -85,6 +85,26 @@ def test_lifecycle_configuration_fails_closed_and_applies_scoped_rule(monkeypatc
     assert put_calls == []
 
 
+def test_external_lifecycle_mode_skips_bucket_management_calls(monkeypatch):
+    monkeypatch.setenv("BACKUP_LIFECYCLE_MODE", "external")
+
+    def unexpected_call(*args, **kwargs):
+        raise AssertionError("External lifecycle mode must not call bucket-management APIs")
+
+    configure_backup_lifecycle(
+        "s3://bucket/secure-login", 90, run=unexpected_call
+    )
+
+
+def test_lifecycle_mode_rejects_unknown_values(monkeypatch):
+    monkeypatch.setenv("BACKUP_LIFECYCLE_MODE", "disabled")
+    with pytest.raises(BackupConfigurationError, match="BACKUP_LIFECYCLE_MODE"):
+        configure_backup_lifecycle(
+            "s3://bucket/secure-login", 90,
+            run=lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError(args)),
+        )
+
+
 def test_backup_upload_dumps_encrypts_uploads_and_verifies_ciphertext(monkeypatch):
     commands = []
     pgpass = []
