@@ -121,25 +121,38 @@ def _require_service_token(authorization: str | None) -> None:
 def _execute_backup_job(job_id: str, retention_days: int, *, scheduled: bool = False) -> None:
     """Run the configured operation and persist a terminal state for CC polling."""
     mark_backup_job_running(job_id)
+    stage = "load_policy"
     try:
         policy = get_backup_policy()
+        stage = "configure_retention_tiers"
         configure_backup_retention_tiers(
             daily_days=retention_days,
             weekly_days=int(policy["weekly_retention_days"]),
             monthly_days=int(policy["monthly_retention_days"]),
         )
+        stage = "create_and_upload_backup"
         keys = run_configured_backups(retention_days=retention_days)
         preserved_keys: list[str] = []
         if scheduled:
+            stage = "preserve_scheduled_backup_tiers"
             preserved_keys = preserve_scheduled_backup_tiers(keys)
+        stage = "verify_remote_artifacts"
         for key in [*keys, *preserved_keys]:
             result = verify_backup_object(key)
             if not result["verified"]:
                 raise RuntimeError("Remote backup artifact failed integrity verification")
+        stage = "persist_success"
         finish_backup_job(job_id, artifact_keys=[*keys, *preserved_keys])
     except Exception as error:
-        # Record only a bounded exception type; provider output may contain secrets or PII.
-        finish_backup_job(job_id, artifact_keys=[], error_type=type(error).__name__[:80])
+        # Never log exception messages or provider output: they may contain credentials,
+        # database URLs, object keys, or personal data. Stage + class are sufficient
+        # to locate the failing adapter without leaking those values.
+        error_type = type(error).__name__[:80]
+        _logger.error(
+            "Backup job failed: job_id=%s stage=%s exception_type=%s",
+            job_id, stage, error_type,
+        )
+        finish_backup_job(job_id, artifact_keys=[], error_type=error_type)
         _notify_failure(job_id)
 
 
