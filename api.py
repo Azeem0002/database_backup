@@ -148,12 +148,36 @@ def _execute_backup_job(job_id: str, retention_days: int, *, scheduled: bool = F
         # database URLs, object keys, or personal data. Stage + class are sufficient
         # to locate the failing adapter without leaking those values.
         error_type = type(error).__name__[:80]
-        # Only expose a fixed validator message for a database URL setting.
-        # Never log arbitrary exception text, URLs, credentials, or provider output.
+        # Expose only fixed, credential-free validation messages. Never log
+        # arbitrary exception text, URLs, credentials, or provider output.
+        safe_value_errors = {
+            "BACKUP_AGE_RECIPIENT must contain an age public recipient": "missing_age_recipient",
+            "BACKUP_DATABASE_NAMES must list one or more safe database names": "invalid_database_names",
+            "BACKUP_DATABASE_NAMES cannot repeat a database": "duplicate_database_names",
+            "A valid direct PostgreSQL URL is required": "invalid_postgresql_url",
+            "A direct PostgreSQL URL with a host and database name is required": "invalid_postgresql_url",
+            "A PostgreSQL URL password requires a username": "invalid_postgresql_credentials",
+            "PostgreSQL URL fragments and query-string passwords are not accepted": "invalid_postgresql_url_parameters",
+            "PostgreSQL URL query parameters cannot override the database name": "invalid_postgresql_url_parameters",
+            "PostgreSQL connection fields cannot contain line breaks": "invalid_postgresql_connection_fields",
+            "BACKUP_S3_URI must start with s3://": "invalid_backup_destination_scheme",
+            "BACKUP_S3_URI is malformed": "malformed_backup_destination",
+            "BACKUP_S3_URI must contain only a bucket and object prefix": "invalid_backup_destination",
+            "BACKUP_S3_URI must identify a non-empty backup prefix": "missing_backup_prefix",
+            "An age public recipient is required": "missing_age_recipient",
+            "Database backup name must use letters, numbers, hyphens, or underscores": "invalid_database_name",
+            "Backup retention and its bounds must be whole numbers": "invalid_retention_configuration",
+            "Consumer retention bounds must remain within 2 to 3650 days": "invalid_retention_bounds",
+        }
+        message = str(error)
         safe_diagnostic = (
-            str(error)[:240]
+            message.split(": ", 1)[0] + ": " + safe_value_errors[message.split(": ", 1)[1]]
             if isinstance(error, ValueError)
-            and str(error).startswith("DATABASE_BACKUP_URL_")
+            and message.startswith("DATABASE_BACKUP_URL_")
+            and ": " in message
+            and message.split(": ", 1)[1] in safe_value_errors
+            else safe_value_errors.get(message, "unclassified_value_error")
+            if isinstance(error, ValueError)
             else "unavailable"
         )
         _logger.error(
