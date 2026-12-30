@@ -106,6 +106,25 @@ def test_failed_job_notification_is_durable_and_safe_to_retry(monkeypatch, tmp_p
     assert control_store.list_backup_jobs()[0]["failure_notification_sent"] is True
 
 
+
+def test_failed_backup_logs_safe_stage_and_exception_class(monkeypatch, tmp_path, caplog):
+    monkeypatch.setenv("DATABASE_BACKUP_STATE_PATH", str(tmp_path / "state.sqlite3"))
+    control_store.initialize_control_store()
+    job_id = control_store.create_backup_job("manual", 14)
+
+    def fail_retention(**_):
+        raise ValueError("sensitive provider detail must not be logged")
+
+    monkeypatch.setattr(api, "configure_backup_retention_tiers", fail_retention)
+    api._execute_backup_job(job_id, 14)
+
+    job = control_store.get_backup_job(job_id)
+    assert job["status"] == "failed"
+    assert job["error_type"] == "ValueError"
+    assert "stage=configure_retention_tiers" in caplog.text
+    assert "exception_type=ValueError" in caplog.text
+    assert "sensitive provider detail" not in caplog.text
+
 def test_end_to_end_manual_backup_runs_independent_archive_check_and_surfaces_success(monkeypatch, tmp_path):
     monkeypatch.setenv("DATABASE_BACKUP_STATE_PATH", str(tmp_path / "state.sqlite3"))
     monkeypatch.setenv("DATABASE_BACKUP_SECURE_LOGIN_API_TOKEN", "s" * 48)
