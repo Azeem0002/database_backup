@@ -101,7 +101,9 @@ def run_configured_backups(*, retention_days: int | None = None) -> list[str]:
         try:
             validate_postgresql_database_url(database_urls[name])
         except ValueError as error:
-            raise ValueError(f"{variable} must contain a valid direct PostgreSQL backup URL") from error
+            # The validator emits fixed, credential-free reasons. Include the
+            # environment-variable name so operators can identify the bad setting.
+            raise ValueError(f"{variable}: {error}") from error
     # Retention must pass verification before any dump runs (fail closed ordering).
     tiered_job = retention_days is not None
     if retention_days is None:
