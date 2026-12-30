@@ -148,9 +148,17 @@ def _execute_backup_job(job_id: str, retention_days: int, *, scheduled: bool = F
         # database URLs, object keys, or personal data. Stage + class are sufficient
         # to locate the failing adapter without leaking those values.
         error_type = type(error).__name__[:80]
+        # Only expose a fixed validator message for a database URL setting.
+        # Never log arbitrary exception text, URLs, credentials, or provider output.
+        safe_diagnostic = (
+            str(error)[:240]
+            if isinstance(error, ValueError)
+            and str(error).startswith("DATABASE_BACKUP_URL_")
+            else "unavailable"
+        )
         _logger.error(
-            "Backup job failed: job_id=%s stage=%s exception_type=%s",
-            job_id, stage, error_type,
+            "Backup job failed: job_id=%s stage=%s exception_type=%s diagnostic=%s",
+            job_id, stage, error_type, safe_diagnostic,
         )
         finish_backup_job(job_id, artifact_keys=[], error_type=error_type)
         _notify_failure(job_id)
