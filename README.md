@@ -1,5 +1,7 @@
 # Database Backup
 
+Object-storage setup and migration: [deploy/object-storage.md](deploy/object-storage.md).
+
 Project structure, layer ownership, and ordered vertical slices: [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md).
 
 Reusable production tooling for PostgreSQL database backups to an S3-compatible
@@ -74,7 +76,10 @@ same process environment, avoiding cron's reduced environment and the need to
 write database or AWS credentials into a crontab. Local secrets, encryption identity files,
 generated dumps, and backup artifacts are excluded by `.gitignore`. Never
 commit real credentials, private age identities, database dumps, or customer
-data. Use least-privilege database and object-store identities. External commands receive allowlisted environments: `pg_dump` receives PostgreSQL settings but no AWS or other database URL credentials, `age` receives neither database nor AWS credentials, and `aws` receives AWS settings but no database URL credentials.
+data. Use least-privilege database and object-store identities. External commands receive
+allowlisted environments: `pg_dump` receives PostgreSQL settings but no AWS or other
+database URL credentials, `age` receives neither database nor AWS credentials, and
+`aws` receives AWS settings but no database URL credentials.
 
 After uploading, the backup adapter compares S3 `head-object` ContentLength
 and SHA-256 user metadata with the local encrypted artifact. A missing or
@@ -107,8 +112,8 @@ at `/var/lib/database_backup`; it holds the SQLite policy and job journal.
 Configure the existing backup variables above plus:
 
 - `DATABASE_BACKUP_SECURE_LOGIN_API_TOKEN`: random service bearer secret of at
-  least 32 characters; configure the same value as
-  `DATABASE_BACKUP_API_TOKEN` in Secure Login. Keep both server-side.
+  least 32 characters; configure the same value as `DATABASE_BACKUP_API_TOKEN`
+  in Secure Login. Keep both server-side.
 - `DATABASE_BACKUP_STATE_PATH`: optional state-file override; the parent path
   must be on a durable mounted volume.
 - `DATABASE_BACKUP_SUPABASE_PROJECT_REF`: the 20-character project reference
@@ -158,7 +163,7 @@ isolate it as a read-only runtime secret and rotate it if exposed.
 ## Licence
 
 This repository is published for inspection and portfolio demonstration.
-All rights are reserved; reuse, modification, and redistribution require
+All rights reserved; reuse, modification, and redistribution require
 prior written permission.
 
 ## Vertical-slice map
